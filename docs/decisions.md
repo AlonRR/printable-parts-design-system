@@ -546,3 +546,19 @@ An ID cited with an owner ("Skådis Air's A255") belongs to that repository, not
   Not now: every check here already has controls that show it refuses broken input, and nothing
   queued would be protected by one. Laws bring pytest and hypothesis into the dev tools, and a
   law changes only in a commit of its own.
+- **A106** (22 Nov 2026): The type gate is Pyrefly, `pyrefly check --baseline=pyrefly-baseline.json`
+  in the `types` job and the local gate; basedpyright stays in the dev tools with its baseline, run
+  weekly on the owner's machine as a report. The owner chose this for every repository on 22 Nov
+  (testing-practice's D14 (a)); the steps are the skill's (engineering-practices `e57f620`). Why: a
+  warm run took 5.1 s in basedpyright and 0.62 s in Pyrefly 1.5.0, measured by testing-practice
+  on this repository, and sessions run the check a median of 13 times each. First, the 3
+  parameters outside tests that had a default and no annotation got one (`forced: bool`,
+  `kind: str`, `tries: int`, all in `scripts/check-previews.py`), as Pyrefly types such a
+  parameter as `Any` and would miss a `None` passed to it. With the baselines off, basedpyright
+  found errors on 27 lines and Pyrefly on 20, 18 of them the same. The 9 only basedpyright found
+  are mostly `__doc__.splitlines()` on a docstring that may be `None`; Pyrefly's 2 of its own are
+  indexing into a value it reads as `bool`. The baseline holds Pyrefly's 25 errors as they stood,
+  none fixed: it matches file, rule and column only, so the weekly basedpyright report is what
+  catches a new error at a baselined column. Measured: the gate passes on the repository (exit 0)
+  and refuses a function returning `"x"` as an `int` (exit 1); `tests/test-workflow.sh` refuses a
+  workflow without the check or without its baseline.

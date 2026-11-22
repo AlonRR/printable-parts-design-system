@@ -1,0 +1,179 @@
+{
+  "errors": [
+    {
+      "column": 11,
+      "path": "scripts/build-tokens.py",
+      "name": "missing-attribute",
+      "concise_description": "Object of class `table__h_e_a_d` has no attribute `unitsPerEm`",
+      "severity": "error"
+    },
+    {
+      "column": 11,
+      "path": "scripts/build-tokens.py",
+      "name": "missing-attribute",
+      "concise_description": "Object of class `table_O_S_2f_2` has no attribute `sCapHeight`",
+      "severity": "error"
+    },
+    {
+      "column": 21,
+      "path": "scripts/build-tokens.py",
+      "name": "missing-attribute",
+      "concise_description": "Object of class `NoneType` has no attribute `items`",
+      "severity": "error"
+    },
+    {
+      "column": 13,
+      "path": "scripts/build-tokens.py",
+      "name": "missing-attribute",
+      "concise_description": "Object of class `table_O_S_2f_2` has no attribute `sCapHeight`",
+      "severity": "error"
+    },
+    {
+      "column": 70,
+      "path": "scripts/build-tokens.py",
+      "name": "missing-attribute",
+      "concise_description": "Object of class `table__h_e_a_d` has no attribute `unitsPerEm`",
+      "severity": "error"
+    },
+    {
+      "column": 21,
+      "path": "scripts/build-tokens.py",
+      "name": "missing-attribute",
+      "concise_description": "Object of class `NoneType` has no attribute `items`",
+      "severity": "error"
+    },
+    {
+      "column": 35,
+      "path": "scripts/check-previews.py",
+      "name": "bad-argument-type",
+      "concise_description": "Argument `dict[int, str] | None` is not assignable to parameter `iterable` with type `Iterable[int]` in function `set.__init__`",
+      "severity": "error"
+    },
+    {
+      "column": 12,
+      "path": "scripts/check-previews.py",
+      "name": "unbound-name",
+      "concise_description": "`made` may be uninitialized",
+      "severity": "error"
+    },
+    {
+      "column": 90,
+      "path": "scripts/check-previews.py",
+      "name": "bad-argument-type",
+      "concise_description": "Argument `float | tuple[int, ...] | Unknown` is not assignable to parameter `iter1` with type `Iterable[@_]` in function `zip.__new__`",
+      "severity": "error"
+    },
+    {
+      "column": 90,
+      "path": "scripts/check-previews.py",
+      "name": "unsupported-operation",
+      "concise_description": "`None` is not subscriptable",
+      "severity": "error"
+    },
+    {
+      "column": 81,
+      "path": "scripts/check-previews.py",
+      "name": "unsupported-operation",
+      "concise_description": "`None` is not subscriptable",
+      "severity": "error"
+    },
+    {
+      "column": 17,
+      "path": "scripts/check-previews.py",
+      "name": "unsupported-operation",
+      "concise_description": "`None` is not subscriptable",
+      "severity": "error"
+    },
+    {
+      "column": 41,
+      "path": "scripts/check-previews.py",
+      "name": "unsupported-operation",
+      "concise_description": "`None` is not subscriptable",
+      "severity": "error"
+    },
+    {
+      "column": 46,
+      "path": "scripts/check-previews.py",
+      "name": "bad-argument-type",
+      "concise_description": "Argument `float | tuple[int, ...] | Unknown` is not assignable to parameter `iter1` with type `Iterable[@_]` in function `zip.__new__`",
+      "severity": "error"
+    },
+    {
+      "column": 46,
+      "path": "scripts/check-previews.py",
+      "name": "unsupported-operation",
+      "concise_description": "`None` is not subscriptable",
+      "severity": "error"
+    },
+    {
+      "column": 5,
+      "path": "scripts/check-previews.py",
+      "name": "missing-attribute",
+      "concise_description": "Object of class `TextIO` has no attribute `reconfigure`",
+      "severity": "error"
+    },
+    {
+      "column": 26,
+      "path": "scripts/check-previews.py",
+      "name": "bad-index",
+      "concise_description": "Cannot index into `bool`",
+      "severity": "error"
+    },
+    {
+      "column": 61,
+      "path": "scripts/check-previews.py",
+      "name": "missing-attribute",
+      "concise_description": "Object of class `NoneType` has no attribute `send`",
+      "severity": "error"
+    },
+    {
+      "column": 86,
+      "path": "scripts/check-previews.py",
+      "name": "bad-index",
+      "concise_description": "Cannot index into `bool`",
+      "severity": "error"
+    },
+    {
+      "column": 102,
+      "path": "scripts/check-previews.py",
+      "name": "bad-index",
+      "concise_description": "Cannot index into `bool`",
+      "severity": "error"
+    },
+    {
+      "column": 5,
+      "path": "scripts/compare-shots.py",
+      "name": "missing-attribute",
+      "concise_description": "Object of class `TextIO` has no attribute `reconfigure`",
+      "severity": "error"
+    },
+    {
+      "column": 21,
+      "path": "scripts/fit-icon-advances.py",
+      "name": "missing-attribute",
+      "concise_description": "Object of class `NoneType` has no attribute `items`",
+      "severity": "error"
+    },
+    {
+      "column": 38,
+      "path": "scripts/sweep-side-by-side.py",
+      "name": "bad-argument-type",
+      "concise_description": "Argument `ModuleSpec | None` is not assignable to parameter `spec` with type `ModuleSpec` in function `_frozen_importlib.module_from_spec`",
+      "severity": "error"
+    },
+    {
+      "column": 1,
+      "path": "scripts/sweep-side-by-side.py",
+      "name": "missing-attribute",
+      "concise_description": "Object of class `NoneType` has no attribute `loader`",
+      "severity": "error"
+    },
+    {
+      "column": 5,
+      "path": "scripts/sweep-side-by-side.py",
+      "name": "missing-attribute",
+      "concise_description": "Object of class `TextIO` has no attribute `reconfigure`",
+      "severity": "error"
+    }
+  ]
+}

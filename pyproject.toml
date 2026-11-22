@@ -18,6 +18,7 @@ dev = [
     "coverage>=7.10",
     "deptry>=0.25.1",
     "diff-cover>=11.0.3",
+    "pyrefly>=1.5.0",
 ]
 
 # The test gates (D101, 17 Nov 2026), from the engineering-practices skill python-testing-practice.
@@ -47,11 +48,22 @@ show_missing = true
 skip_empty = true
 
 [tool.basedpyright]
+# A report since A106, no longer the gate: a weekly job on the owner's machine runs it, as it
+# catches what Pyrefly misses and what Pyrefly's baseline hides. pyright's own default; the errors
+# it found when it came are in .basedpyright/baseline.json. Fix one, and
+# `basedpyright --writebaseline` drops it.
 include = ["scripts"]
-# pyright's own default. The errors it found when it came are in .basedpyright/baseline.json, so
-# only a new one fails; fix one, and `basedpyright --writebaseline` drops it. Never add to it.
 typeCheckingMode = "standard"
 
 [tool.deptry.per_rule_ignores]
 # fontTools reads and writes WOFF2 through brotli, which no script imports (D101): not unused
 DEP002 = ["brotli"]
+
+[tool.pyrefly]
+# The type gate (A106): `pyrefly check --baseline=pyrefly-baseline.json`. Its baseline matches file,
+# rule and column only, so a new error at a baselined column passes: fix errors, never add to it,
+# and rewrite it with --update-baseline only after a fix. The scripts import nothing of each other
+# but through importlib, so the inferred import root is enough.
+project-includes = ["scripts"]
+python-platform = "all"
+infer-with-first-use = false

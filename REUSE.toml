@@ -35,6 +35,7 @@ path = [
   ".yamllint.yaml",
   "REUSE.toml",
   "pyproject.toml",
+  "pyrefly-baseline.json",
   "theme-init.js",
   "tokens.css",
   "tokens.json",

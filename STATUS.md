@@ -93,7 +93,8 @@ The test gates (D101, 17 Nov 2026) are on `main` since `58fe84f`, CI green on it
 (run 44089368688): coverage of `scripts/` measured in every CI job that
 runs them and added up in a `coverage` job, with a floor of 76 % that only rises and every new or
 changed line covered, and basedpyright against a baseline of 33 errors in a `types` job. CI has 10
-jobs from here on. Nothing a tool copies changes, so there is no release.
+jobs from here on. Nothing a tool copies changes, so there is no release. Since A106 (22 Nov 2026)
+the `types` job runs Pyrefly against a baseline of 25 errors, and basedpyright is a weekly report.
 
 The preview control "code in the browser's monospace" let a mistake through once in CI's Chromium
 on Linux (run 39225004789, first attempt). The cause: `HIDDEN_JS` takes every box out and puts it

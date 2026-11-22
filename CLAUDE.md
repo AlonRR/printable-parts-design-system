@@ -124,7 +124,7 @@ uv run python scripts/sweep-side-by-side.py   # side by side as the rule says, b
 bash tests/test-sweep-side-by-side.sh     # the side-by-side sweep, each check with a control
 bash tests/test-compare-shots.sh          # the screenshot comparison, a changed pixel and a missing file refused
 bash tests/test-fit-icon-advances.sh      # the font fitter: nothing to change on our fonts, one icon refitted
-uv run --locked basedpyright              # no type error beyond .basedpyright/baseline.json (D101)
+uv run --locked pyrefly check --baseline=pyrefly-baseline.json   # no type error beyond the baseline (A106)
 uv run --locked deptry .                  # every import declared, every dependency used (A104)
 uv run --locked python tests/coverage_ratchet.py guard --against origin/main   # the coverage floor not lowered
 uvx --from "reuse[charset-normalizer]" reuse lint   # every file has a licence
@@ -137,8 +137,11 @@ bash tests/test-workflow.sh               # the workflow against the kit's first
 The coverage floor, the rule that every new or changed line of `scripts/` is covered, and the
 rule that no script is missing from the report (A104) hold in CI only (D101): its `coverage` job adds up what the jobs that run the scripts measured, on Linux
 in all three engines, which no local run matches. Check its result before fast-forwarding `main`.
-A fixed type error comes out of the baseline with `uv run basedpyright --writebaseline`; a
-baseline that grows in a diff is a lowered floor. After a change that raises coverage,
+A fixed type error comes out of the baseline with `uv run pyrefly check
+--baseline=pyrefly-baseline.json --update-baseline`; a baseline that grows in a diff is a lowered
+floor. It matches file, rule and column only, so check a new error with the baseline off
+(`uv run pyrefly check`). basedpyright stays in the dev tools with its own baseline, run weekly on
+the owner's machine as a report, not a gate (A106). After a change that raises coverage,
 `uv run python tests/coverage_ratchet.py raise`, on CI's `coverage.json` (the `report-coverage`
 artifact), raises the floor; commit it with the change.
 

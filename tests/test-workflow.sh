@@ -125,7 +125,7 @@ checks() {
     in_job coverage 'run:[[:space:]]+uv run --locked python tests/coverage_ratchet\.py guard --against origin/main$'
   check "8. ... and no script left out of the report (A104)" \
     in_job coverage 'run:[[:space:]]+uv run --locked python tests/coverage_ratchet\.py unmeasured scripts$'
-  check "8. a job type-checks the scripts, failing on a new error" in_job types 'run:[[:space:]]+uv run --locked basedpyright$'
+  check "8. a job type-checks the scripts, failing on a new error" in_job types 'run:[[:space:]]+uv run --locked pyrefly check --baseline=pyrefly-baseline\.json$'
   check "8. ... and checks the declared dependencies against the imports (A104)" in_job types 'run:[[:space:]]+uv run --locked deptry \.$'
   check "8. the font fitter's test runs, the one script that had none" present 'bash tests/test-fit-icon-advances\.sh$'
   return "$failed"
@@ -179,7 +179,8 @@ control "the coverage job not waiting for the fallbacks" "$REAL" checks 's/needs
 control "no floor" "$REAL" checks '/run: uv run --locked coverage report$/d'
 control "new lines only mostly covered" "$REAL" checks 's/--fail-under=100/--fail-under=90/'
 control "the floor free to fall" "$REAL" checks '/coverage_ratchet\.py guard/d'
-control "no type check" "$REAL" checks '/run: uv run --locked basedpyright$/d'
+control "no type check" "$REAL" checks '/run: uv run --locked pyrefly check/d'
+control "the type check without its baseline" "$REAL" checks 's/ --baseline=pyrefly-baseline\.json$//'
 control "the font fitter untested" "$REAL" checks '/bash tests\/test-fit-icon-advances\.sh/d'
 control "a script free to leave the report" "$REAL" checks '/coverage_ratchet\.py unmeasured/d'
 control "no dependency check" "$REAL" checks '/run: uv run --locked deptry \.$/d'

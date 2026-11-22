@@ -224,15 +224,16 @@ jobs:
         run: uv run --locked python tests/coverage_ratchet.py unmeasured scripts
 
   types:
-    # basedpyright in its standard mode over scripts/ (D101). The errors it found when it came are in
-    # .basedpyright/baseline.json, so only a new one fails. And deptry (A104): every import is
-    # declared in pyproject.toml, and every dependency declared is used, brotli excepted there.
+    # Pyrefly over scripts/ (A106; basedpyright before it, D101, now a weekly report on the owner's
+    # machine). The errors it found when it came are in pyrefly-baseline.json, so only a new one
+    # fails. And deptry (A104): every import is declared in pyproject.toml, and every dependency
+    # declared is used, brotli excepted there.
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
       - uses: astral-sh/setup-uv@v10.2.0
       - name: Type-check the scripts, against the baseline
-        run: uv run --locked basedpyright
+        run: uv run --locked pyrefly check --baseline=pyrefly-baseline.json
       - name: The declared dependencies match the imports
         run: uv run --locked deptry .
 
