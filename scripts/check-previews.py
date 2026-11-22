@@ -1168,7 +1168,7 @@ HIT_JS = """([x, y, i]) => { const e = document.elementFromPoint(x, y), s = docu
   return e === s ? '' : e ? ck.id(e) : 'nothing'; }"""
 INK_MIN = 4             # device px: the fewest a chevron's glyph changes when it is hidden (it changes about 60)
 
-def chevron_spots(page, sel, forced=False):
+def chevron_spots(page, sel, forced: bool = False):
     """Check 35 on the page: SELECT_JS's parts, the font, and each chevron where it is drawn. Returns what
     is wrong and how many chevrons were measured."""
     out, n, scheme = [], 0, "in forced colours, " if forced else ""
@@ -1255,7 +1255,7 @@ def stepper_presses(page, lines):
             q = (v - base) / step
             nxt = base + ((math.floor(q + 1e-9) + 1) if sign > 0 else (math.ceil(q - 1e-9) - 1)) * step if s["onStep"] else v + sign * step
             return round(min(hi, max(lo, nxt)), max(places, dec(typed)))
-        def press(text, sign, how, kind="text"):
+        def press(text, sign, how, kind: str = "text"):
             """Type text into the field, then press: '↑'/'↓' or ArrowUp/ArrowDown. Says what went wrong."""
             if how == "button":
                 r = page.evaluate(STEP_JS, [i, "set+click", text, kind, sign])
@@ -1604,7 +1604,7 @@ def icon_names(page, cdp):
     return sorted({(f"{role} \"{name}\"" if role else name).encode("unicode_escape").decode()
                    for role, name in names if PUA.search(name)})
 
-def steady(attempt, tries=4):
+def steady(attempt, tries: int = 4):
     """Screenshot until it stops moving: attempt() scrolls a control into view, reads where it is,
     screenshots it, and returns the places it read and what it made. Again, up to tries times, until
     those places agree, as Firefox 157 moves the page a pixel a few frames after a scroll (AT_JS).
