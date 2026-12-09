@@ -80,7 +80,7 @@ sub "a window drawn taller than asked" 'side: at 640 x [0-9]+ \(mouse\) a window
 sub "nothing side by side" 'run: no screen in the sweep goes side by side, so it checked nothing' "$EDGE" \
   $B "$QUERY{" '(min-width:200rem){'
 sub "--browser ignored, Chromium launched" 'setup: asked for webkit, but the page runs in .*Chrome/' "--browser webkit $EDGE" \
-  $S 'getattr(pw, args.browser).launch()' 'pw.chromium.launch()'
+  $S 'getattr(pw, self.args.browser).launch()' 'pw.chromium.launch()'
 sub "a touch phone without touch" 'setup: touch emulation is off, expected on' "--widths 640-642 --heights 262-266 --pointers touch" \
   $S 'has_touch=touch, is_mobile=touch' 'has_touch=False, is_mobile=False'
 sub "an iframe a pixel taller than asked" 'setup: an iframe asked for [0-9]+ x [0-9]+ is [0-9]+ x [0-9]+' "$EDGE" \
