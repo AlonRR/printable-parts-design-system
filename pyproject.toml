@@ -31,6 +31,11 @@ dev = [
 [tool.coverage.run]
 branch = true
 parallel = true
+# Playwright's sync API runs the script's own code on a greenlet: without this, coverage.py loses
+# the trace at the first switch and counts every line inside `with sync_playwright()` as never run
+# (173 lines of check-previews.py's main, all of sweep-side-by-side.py's). Measured on one preview:
+# 173 of those lines missing without the option, 64 with it (the 64 are other previews' branches).
+concurrency = ["greenlet", "thread"]
 # Relative, so it names the scripts/ of the folder a process runs in: the repository's, or a
 # suite's copy, whose files [tool.coverage.paths] maps back. A script no test runs still counts,
 # at 0 %, from the runs in the repository itself.
