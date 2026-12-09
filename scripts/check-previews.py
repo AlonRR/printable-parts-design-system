@@ -1893,8 +1893,7 @@ def static_checks(every, fail, counts):
     check_markup(every, fail, counts)
     check_doc_ellipsis(docs, fail)
 
-def main():
-    sys.stdout.reconfigure(encoding="utf-8")   # a message may quote a label with an icon or "…" in it
+def parse_args():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--browser", choices=ENGINES, default="chromium", help="the engine to render in, Playwright's build of it (default chromium)")
     ap.add_argument("--fallbacks", action="store_true", help="draw the previews as a browser without position-area or the font-metric overrides does (D60)")
@@ -1903,22 +1902,70 @@ def main():
     ap.add_argument("--only", type=names, help="render only these previews (folder names, comma-separated); for the controls in tests/")
     ap.add_argument("--device", type=names, help="render only on these devices: " + ", ".join(d for d, *_ in DEVICES + LAYOUT_DEVICES) + ", sidebar (the least sidebar), forced (forced colours), theme (theme-init.js)")
     ap.add_argument("--theme", type=names, help="render only in these themes: " + ", ".join(themes))
-    args = ap.parse_args()
+    return ap.parse_args()
+
+class Tally:
+    """What a run found and counted: its failures, the pages it drew, what it looked at, what it skipped."""
+    def __init__(self):
+        self.bad, self.pages, self.unanchored, self.faces = 0, 0, 0, 0
+        self.skipped = {}
+        self.worst = {"labels": (0.0, "none measured"), "icons": (0.0, "none measured"), "marks": (0.0, "none measured"), "help icons": (0.0, "none measured")}   # the largest offsets, for the record
+        self.counts = dict(coverage=0, forced=0, fonts=0, text=0, rings=0, hovers=0, selected=0, disabled=0, headers=0, names=0, aligned=0, pins=0, aria=0, dialogs=0, rhythm=0, controls=0, choices=0, sized=0, primary=0, units=0, labels=0, icons=0, versions=0, anchored=0, stages=0, bars=0, variants=0, lines=0, leads=0, live=0, invalid=0, data=0, steps=0, focus=0, markup=0, marks=0, closes=0, picks=0, layouts=0, hidden=0, theme=0, steppers=0, presses=0, below=0, selects=0, chevrons=0, helps=0, iconed=0, alone=0, folds=0, busy=0, sidebar=0)
+
+    def fail(self, where, msg):
+        self.bad += 1; print(f"FAIL {where}: {msg}")
+
+def print_counts(t, args, previews, filtered, version):
+    shape = "a part of the run" if filtered else f"{len(previews)} previews x {len(DEVICES)} devices x {len(themes)} themes, and the workbench and header on {len(LAYOUT_DEVICES)} more"
+    print(f"\n{t.pages} pages ({shape}) in {version}{', the fallbacks (D60)' if args.fallbacks else ''}; "
+          f"{t.counts['controls']} labels measured for centring, {t.counts['choices']} choice options, {t.counts['sized']} control heights checked")
+    print("looked at: " + ", ".join(f"{k} {v}" for k, v in t.counts.items()))
+    for k, (off, what) in t.worst.items():
+        print(f"the largest offset of the {k}: {off:.2f}px ({what}); the tolerance is {ICON_TOL if k == 'icons' else CENTRE_TOL}px")
+
+def note_anchoring(t, args, filtered):
+    """Whether the View… menu opened anchored, which the engine and the pass decide."""
+    if args.fallbacks:
+        t.skipped["anchored"] = f"the fallback pass takes position-area out: the View… menu opens unanchored, as in Firefox ESR 140 (D60); on {t.unanchored} screens it opened on the screen with its items"
+        if not filtered and not t.unanchored: t.fail("run", "fallbacks: no View… menu opened unanchored; the pass drew nothing of the menu's fallback (D60)")
+        if t.pages and not t.faces: t.fail("run", "fallbacks: no font face was read; the pass cannot say the overrides are out (D60)")
+    elif t.unanchored and not t.counts["anchored"]:
+        t.skipped["anchored"] = f"no position-area: the View… menu opens mid-screen, the fallback (D40); on {t.unanchored} screens it opened on the screen with its items"
+
+def say_skips(t, filtered, engine):
+    """What was not checked, and a count of zero where something should have been."""
+    for k, why in t.skipped.items():
+        print(f"not checked in {engine}: {k} ({why})")
+    if filtered:
+        print("a part of the run (--only, --device, --theme): a count of zero is not a failure")
+    else:
+        for k, v in t.counts.items():
+            if not v and k not in t.skipped: t.fail("run", f"{k}: nothing to check; a selector or a preview has gone missing")
+
+def finish(t, args, previews, filtered, version, engine, out):
+    """The run's account of itself; 1 when anything failed, else 0."""
+    print_counts(t, args, previews, filtered, version)
+    note_anchoring(t, args, filtered)
+    say_skips(t, filtered, engine)
+    print(f"screenshots in {out}")
+    print("%d failing" % t.bad)
+    return 1 if t.bad else 0
+
+def main():
+    sys.stdout.reconfigure(encoding="utf-8")   # a message may quote a label with an icon or "…" in it
+    args = parse_args()
     out = pathlib.Path(args.out or root / "build" / ("previews-fallbacks" if args.fallbacks else "previews")); out.mkdir(parents=True, exist_ok=True)
     every = sorted(p for p in (root / "components").glob("*/preview.html"))
     if not every:
         print("FAIL no components/*/preview.html found"); return 1
     previews = [p for p in every if not args.only or p.parent.name in args.only]
     filtered = bool(args.only or args.device or args.theme)
-    bad, pages, unanchored, faces = 0, 0, 0, 0
     run = " fallbacks" if args.fallbacks else ""   # the pass names itself in every failure
     layout_only = {d for d, *_ in LAYOUT_DEVICES}   # the workbench and header only
-    worst = {"labels": (0.0, "none measured"), "icons": (0.0, "none measured"), "marks": (0.0, "none measured"), "help icons": (0.0, "none measured")}   # the largest offsets, for the record
-    counts = dict(coverage=0, forced=0, fonts=0, text=0, rings=0, hovers=0, selected=0, disabled=0, headers=0, names=0, aligned=0, pins=0, aria=0, dialogs=0, rhythm=0, controls=0, choices=0, sized=0, primary=0, units=0, labels=0, icons=0, versions=0, anchored=0, stages=0, bars=0, variants=0, lines=0, leads=0, live=0, invalid=0, data=0, steps=0, focus=0, markup=0, marks=0, closes=0, picks=0, layouts=0, hidden=0, theme=0, steppers=0, presses=0, below=0, selects=0, chevrons=0, helps=0, iconed=0, alone=0, folds=0, busy=0, sidebar=0)
-    def fail(where, msg):
-        nonlocal bad; bad += 1; print(f"FAIL {where}: {msg}")
+    st = Tally()
+    fail, counts, worst = st.fail, st.counts, st.worst
     static_checks(every, fail, counts)
-    engine, skipped = args.browser, {}
+    engine, skipped = args.browser, st.skipped
     if engine != "chromium": skipped.update(ENGINE_GAPS)
     if args.fallbacks and engine != FALLBACK_LABELS:
         skipped["controls"] = f"labels without the font-metric overrides are Safari's fallback, measured in {FALLBACK_LABELS} (FALLBACK_LABELS, D60)"
@@ -1948,9 +1995,9 @@ def main():
                     for d in ("DOM", "CSS") if cdp else (): cdp.send(f"{d}.enable")
                     page.goto(html.as_uri())
                     for f in page.evaluate(SETTLE_JS): fail(where, f"fonts: {f} did not load")
-                    pages += 1
+                    st.pages += 1
                     for f in page.evaluate(FACES_JS) if args.fallbacks else ():   # the overrides are out, as the engine read the copy (D60)
-                        faces += 1
+                        st.faces += 1
                         if f["over"] != ["normal"] * 3:
                             fail(where, f"setup: fallbacks: {f['face']} is loaded with ascent, descent and line-gap overrides {', '.join(f['over'])}; the pass draws it with none, as released Safari does (D60)")
                     hid = page.evaluate(HIDDEN_JS); counts["hidden"] += hid["n"]   # first: it leaves the page as it was
@@ -1985,7 +2032,7 @@ def main():
                             vp, place = opts["viewport"], lambda s: "beside the stage" if s else "under the stage"
                             fail(where, f"layout: the sidebar is {place(side)} on a {vp['width']} x {vp['height']} screen, where it goes {place(not side)} (D25, D41, D75)")
                     for k, v in lay["seen"].items(): counts[k] += v
-                    unanchored += lay["unanchored"]
+                    st.unanchored += lay["unanchored"]
                     if touch and lay["controlH"] < TAP_MIN - 0.01: fail(where, f"height: control-h is {lay['controlH']:.2f}px on a touch screen; at least {TAP_MIN}px (WCAG 2.5.5)")
                     stp = page.evaluate(STEPPER_JS); counts["steppers"] += stp["n"]   # before the labels are rewritten
                     for n in stp["out"]: fail(where, f"stepper: {n}")
@@ -2001,9 +2048,9 @@ def main():
                         for n in msgs: fail(where, f"{kind}: {n}")
                     foc = page.evaluate(FOCUS_JS); counts["focus"] += foc["n"]
                     for n in foc["out"]: fail(where, f"view: {n}")
-                    st = page.evaluate(STATES_JS, [RING_MIN])
-                    for k, v in st["seen"].items(): counts[k] += v
-                    for n in st["out"]: fail(where, f"states: {n}")
+                    states = page.evaluate(STATES_JS, [RING_MIN])
+                    for k, v in states["seen"].items(): counts[k] += v
+                    for n in states["out"]: fail(where, f"states: {n}")
                     if cdp:
                         hov, hovered, runs = hover_changes(page, cdp); counts["hovers"] += hovered; counts["text"] += runs
                         for n in hov: fail(where, n if n.startswith("text: ") else f"states: {n}")
@@ -2110,28 +2157,7 @@ def main():
         if not args.device or "theme" in args.device:
             counts["theme"] += theme_init(browser, fail)
         browser.close()
-    shape = "a part of the run" if filtered else f"{len(previews)} previews x {len(DEVICES)} devices x {len(themes)} themes, and the workbench and header on {len(LAYOUT_DEVICES)} more"
-    print(f"\n{pages} pages ({shape}) in {version}{', the fallbacks (D60)' if args.fallbacks else ''}; "
-          f"{counts['controls']} labels measured for centring, {counts['choices']} choice options, {counts['sized']} control heights checked")
-    print("looked at: " + ", ".join(f"{k} {v}" for k, v in counts.items()))
-    for k, (off, what) in worst.items():
-        print(f"the largest offset of the {k}: {off:.2f}px ({what}); the tolerance is {ICON_TOL if k == 'icons' else CENTRE_TOL}px")
-    if args.fallbacks:
-        skipped["anchored"] = f"the fallback pass takes position-area out: the View… menu opens unanchored, as in Firefox ESR 140 (D60); on {unanchored} screens it opened on the screen with its items"
-        if not filtered and not unanchored: fail("run", "fallbacks: no View… menu opened unanchored; the pass drew nothing of the menu's fallback (D60)")
-        if pages and not faces: fail("run", "fallbacks: no font face was read; the pass cannot say the overrides are out (D60)")
-    elif unanchored and not counts["anchored"]:
-        skipped["anchored"] = f"no position-area: the View… menu opens mid-screen, the fallback (D40); on {unanchored} screens it opened on the screen with its items"
-    for k, why in skipped.items():
-        print(f"not checked in {engine}: {k} ({why})")
-    if filtered:
-        print("a part of the run (--only, --device, --theme): a count of zero is not a failure")
-    else:
-        for k, v in counts.items():
-            if not v and k not in skipped: fail("run", f"{k}: nothing to check; a selector or a preview has gone missing")
-    print(f"screenshots in {out}")
-    print("%d failing" % bad)
-    return 1 if bad else 0
+    return finish(st, args, previews, filtered, version, engine, out)
 
 if __name__ == "__main__":
     sys.exit(main())
