@@ -1998,6 +1998,324 @@ def sidebar_pass(browser, previews, sheets, tmp, st):
         page.close()
     ctx.close()
 
+class Drive:
+    """One browser's run over the devices and themes: the previews it draws, a page at a time."""
+    def __init__(self, browser, tmp, sheets, previews, args, st, out, engine):
+        self.browser, self.tmp, self.sheets, self.previews = browser, tmp, sheets, previews
+        self.args, self.st, self.out, self.engine = args, st, out, engine
+
+    def all_devices(self):
+        args = self.args
+        for device, opts, beside in DEVICES + LAYOUT_DEVICES:
+            for theme in themes:
+                if (args.device and device not in args.device) or (args.theme and theme not in args.theme):
+                    continue
+                self.device_theme(device, opts, beside, theme)
+
+    def device_theme(self, device, opts, beside, theme):
+        layout_only = {d for d, *_ in LAYOUT_DEVICES}   # the workbench and header only
+        ctx = self.browser.new_context(device_scale_factor=DPR, **opts); ctx.add_init_script(PRELUDE)
+        touch = opts.get("has_touch", False)
+        narrow = opts["viewport"]["width"] < BP_PX
+        for p in self.previews:
+            if device in layout_only and not re.search(r"ws-(workbench|header)\b", p.read_text(encoding="utf-8")):
+                continue
+            PageCheck(self, ctx, p, (device, opts, beside, theme), touch, narrow).run()
+        ctx.close()
+
+class PageCheck:
+    """One preview on one device in one theme: the checks that run on its page, in the order they ran in main."""
+    def __init__(self, drive, ctx, p, screen, touch, narrow):
+        self.args, self.st, self.out, self.engine = drive.args, drive.st, drive.out, drive.engine
+        self.ctx, self.touch, self.narrow = ctx, touch, narrow
+        self.device, self.opts, self.beside, self.theme = screen
+        self.name, self.where = p.parent.name, f"{p.parent.name} {self.theme} {self.device}{self.st.run}"
+        html = pathlib.Path(drive.tmp) / f"{self.name}-{self.theme}-{self.device}.html"
+        html.write_text(PAGE.format(theme=self.theme, fragment=p.read_text(encoding="utf-8"), **drive.sheets), encoding="utf-8")
+        self.html = html
+        self.page = ctx.new_page(); self.cdp = ctx.new_cdp_session(self.page) if self.engine == "chromium" else None
+        self.lay = {}
+
+    def open(self):
+        page, cdp, where, fail, st = self.page, self.cdp, self.where, self.st.fail, self.st
+        for d in ("DOM", "CSS") if cdp else (): cdp.send(f"{d}.enable")
+        page.goto(self.html.as_uri())
+        for f in page.evaluate(SETTLE_JS): fail(where, f"fonts: {f} did not load")
+        st.pages += 1
+
+    def run(self):
+        self.open()
+        self.faces()
+        self.hidden_fonts()
+        self.layout_basics()
+        self.layout_overflow()
+        self.layout_hints()
+        self.layout_sides()
+        self.components()
+        self.menus_focus()
+        self.states_hover_text()
+        self.choices_heights()
+        self.mark_offsets()
+        self.help_offsets()
+        self.centring_probes()
+        self.motion()
+        self.presses()
+        self.shot()
+
+    def faces(self):
+        """The fallbacks pass reads the font faces, and checks the overrides are out."""
+        page = self.page
+        where = self.where
+        args = self.args
+        fail = self.st.fail
+        st = self.st
+        for f in page.evaluate(FACES_JS) if args.fallbacks else ():   # the overrides are out, as the engine read the copy (D60)
+            st.faces += 1
+            if f["over"] != ["normal"] * 3:
+                fail(where, f"setup: fallbacks: {f['face']} is loaded with ascent, descent and line-gap overrides {', '.join(f['over'])}; the pass draws it with none, as released Safari does (D60)")
+
+    def hidden_fonts(self):
+        """What is hidden, the fonts that fall back, and the icon glyphs."""
+        page = self.page
+        cdp = self.cdp
+        where = self.where
+        fail = self.st.fail
+        counts = self.st.counts
+        hid = page.evaluate(HIDDEN_JS); counts["hidden"] += hid["n"]   # first: it leaves the page as it was
+        for n in hid["out"]: fail(where, f"hidden: {n}")
+        if cdp:
+            fallbacks, drawn, unread = font_fallbacks(page, cdp); counts["fonts"] += drawn
+            for f in fallbacks: fail(where, f"fonts: {f}")
+            for u in unread: fail(where, f"setup: the font walk read no font for <{u}>, which draws text: it read a layout not yet made, where any fallback passes")
+        for n in icon_names(page, cdp): fail(where, f"names: icon glyph in {n}")
+
+    def layout_basics(self):
+        """The layout read in the page: the menu's anchoring, and touch emulation."""
+        page = self.page
+        where = self.where
+        touch = self.touch
+        args = self.args
+        fail = self.st.fail
+        lay = page.evaluate(LAYOUT_JS, [SIZED, AT_LEAST, WIDE, SHORT, args.fallbacks])
+        for a in lay["areas"]:
+            if a != "none": fail(where, f"setup: fallbacks: the open View… menu is anchored (position-area {a}); the pass draws it as a browser without position-area does (D60)")
+        if lay["coarse"] != touch: fail(where, f"setup: touch emulation is {'on' if lay['coarse'] else 'off'}, expected {'on' if touch else 'off'}")
+        self.lay = lay
+
+    def layout_overflow(self):
+        """Overflow, the parts' own messages, and the colour scheme."""
+        where = self.where
+        name = self.name
+        theme = self.theme
+        narrow = self.narrow
+        fail = self.st.fail
+        lay = self.lay
+        if narrow and name not in FIXED_SIZE:
+            if lay["scroll"] > 0: fail(where, f"overflow: page scrolls sideways by {lay['scroll']}px")
+            for c in lay["cut"]: fail(where, f"overflow: {c}")
+        if not narrow or name not in FIXED_SIZE:
+            for c in lay["spill"]: fail(where, f"overflow: {c}")
+        for kind, msgs in lay["out"].items():   # stage, notice, plan, names, live, data, rail
+            for n in msgs: fail(where, f"{kind}: {n}")
+        if lay["scheme"] != theme: fail(where, f"scheme: color-scheme is '{lay['scheme']}', the theme is {theme}")
+
+    def layout_hints(self):
+        """The hints, the primary buttons and the units' keyboards."""
+        where = self.where
+        touch = self.touch
+        fail = self.st.fail
+        counts = self.st.counts
+        lay = self.lay
+        for h in lay["hints"]:
+            if not (h["touch"] if touch else h["fine"]) or (h["fine"] if touch else h["touch"]):
+                fail(where, f"hints: the status bar shows the mouse hint {'yes' if h['fine'] else 'no'}, the touch hint {'yes' if h['touch'] else 'no'}")
+        counts["primary"] += lay["primaries"]
+        if lay["primaries"] > 1: fail(where, f"primary: {lay['primaries']} primary buttons in view; at most one (Button)")
+        for u in lay["units"]:
+            if not u["ok"]: fail(where, f"units: '{u['label']}' gets a text keyboard; give it inputmode=\"decimal\" (Field)")
+
+    def layout_sides(self):
+        """Where the sidebar is, what the page saw, and the touch height."""
+        where = self.where
+        touch = self.touch
+        beside = self.beside
+        opts = self.opts
+        fail = self.st.fail
+        counts = self.st.counts
+        lay = self.lay
+        st = self.st
+        for side in lay["layouts"]:
+            counts["layouts"] += 1
+            if side != beside:
+                vp, place = opts["viewport"], lambda s: "beside the stage" if s else "under the stage"
+                fail(where, f"layout: the sidebar is {place(side)} on a {vp['width']} x {vp['height']} screen, where it goes {place(not side)} (D25, D41, D75)")
+        for k, v in lay["seen"].items(): counts[k] += v
+        st.unanchored += lay["unanchored"]
+        if touch and lay["controlH"] < TAP_MIN - 0.01: fail(where, f"height: control-h is {lay['controlH']:.2f}px on a touch screen; at least {TAP_MIN}px (WCAG 2.5.5)")
+
+    def components(self):
+        """The Steppers, the helps and the selects."""
+        page = self.page
+        where = self.where
+        fail = self.st.fail
+        counts = self.st.counts
+        stp = page.evaluate(STEPPER_JS); counts["steppers"] += stp["n"]   # before the labels are rewritten
+        for n in stp["out"]: fail(where, f"stepper: {n}")
+        hlp = page.evaluate(HELP_JS); counts["helps"] += hlp["n"]; counts["iconed"] += hlp["buttons"]   # before the labels are rewritten
+        for n in hlp["out"]: fail(where, f"help: {n}")
+        sel = page.evaluate(SELECT_JS, [sorted(families)]); counts["selects"] += sel["n"]
+        for n in sel["out"]: fail(where, f"select: {n}")
+        chev, measured = chevron_spots(page, sel); counts["chevrons"] += measured
+        for n in chev: fail(where, f"select: {n}")
+
+    def menus_focus(self):
+        """The menus and the focus."""
+        page = self.page
+        where = self.where
+        fail = self.st.fail
+        counts = self.st.counts
+        ui = page.evaluate(MENUS_JS, [WIDE, SHORT, HEADER, LANDSCAPE])
+        for k, v in ui["seen"].items(): counts[k] += v
+        for kind, msgs in ui["out"].items():
+            for n in msgs: fail(where, f"{kind}: {n}")
+        foc = page.evaluate(FOCUS_JS); counts["focus"] += foc["n"]
+        for n in foc["out"]: fail(where, f"view: {n}")
+
+    def states_hover_text(self):
+        """The states, the hovers and the text."""
+        page = self.page
+        cdp = self.cdp
+        where = self.where
+        fail = self.st.fail
+        counts = self.st.counts
+        states = page.evaluate(STATES_JS, [RING_MIN])
+        for k, v in states["seen"].items(): counts[k] += v
+        for n in states["out"]: fail(where, f"states: {n}")
+        if cdp:
+            hov, hovered, runs = hover_changes(page, cdp); counts["hovers"] += hovered; counts["text"] += runs
+            for n in hov: fail(where, n if n.startswith("text: ") else f"states: {n}")
+        txt = page.evaluate(TEXT_JS, [None]); counts["text"] += txt["n"]
+        for n in txt["out"]: fail(where, f"text: {n}")
+
+    def choices_heights(self):
+        """The choice options and the control heights."""
+        where = self.where
+        fail = self.st.fail
+        counts = self.st.counts
+        lay = self.lay
+        for c in lay["choice"]:
+            counts["choices"] += not c.get("raw")
+            if not c["ok"]: fail(where, f"choice: {c['label']}" if c.get("raw") else f"choice: '{c['label']}' ({'chosen' if c['checked'] else 'not chosen'}) is drawn wrong")
+        for h in lay["heights"]:
+            counts["sized"] += 1
+            if (abs(h["h"] - lay["controlH"]) if h["exact"] else lay["controlH"] - h["h"]) > 0.5:
+                fail(where, f"height: {h['cls']} '{h['label']}' is {h['h']:.2f}px, control-h is {lay['controlH']:.2f}px; "
+                            + ("a control of one line is exactly control-h tall (D68)" if h["exact"] else "it is at least control-h tall"))
+
+    def mark_offsets(self):
+        """Each mark's glyph on its box's centre."""
+        page = self.page
+        where = self.where
+        fail = self.st.fail
+        counts = self.st.counts
+        worst = self.st.worst
+        for i in range(page.evaluate("(sel) => document.querySelectorAll(sel).length", MARKS)):
+            counts["marks"] += 1
+            label, off = mark_offset(page, i)
+            if off is None: fail(where, f"marks: no box with a glyph in it found in '{label}'"); continue
+            worst["marks"] = max(worst["marks"], (max(map(abs, off)), f"'{label}', {where}"))
+            if max(map(abs, off)) > CENTRE_TOL: fail(where, f"marks: the tick in '{label}' is {off[0]:+.2f}px across and {off[1]:+.2f}px down from its box's centre")
+
+    def help_offsets(self):
+        """Each help toggle's icon on its box's centre."""
+        page = self.page
+        where = self.where
+        fail = self.st.fail
+        counts = self.st.counts
+        worst = self.st.worst
+        for i in range(page.evaluate("(sel) => document.querySelectorAll(sel).length", ".ws-help-toggle")):
+            counts["alone"] += 1
+            label, off = help_offset(page, i)
+            if off is None: fail(where, f"help: no icon drawn in the help toggle '{label}'"); continue
+            worst["help icons"] = max(worst["help icons"], (max(map(abs, off)), f"'{label}', {where}"))
+            if max(map(abs, off)) > CENTRE_TOL:
+                fail(where, f"help: the icon of the help toggle '{label}' is {off[0]:+.2f}px across and {off[1]:+.2f}px down from its box's centre; "
+                            "an icon alone sits on the box's centre, raised by --icon-rise as beside a label (D94)")
+
+    def centring_probes(self):
+        """Each control's label, and its icon, on the capitals' centre."""
+        page = self.page
+        where = self.where
+        fail = self.st.fail
+        counts = self.st.counts
+        worst = self.st.worst
+        skipped = self.st.skipped
+        for i, it in enumerate(page.evaluate(PROBE_JS, [CONTROLS]) if "controls" not in skipped else ()):
+            counts["controls"] += 1
+            off, icon, over = centring(page, i)
+            if over: fail(where, f"centring: {it['cls']} '{it['label']}' {over}")
+            elif off is None: fail(where, f"centring: no label ink found in {it['cls']} '{it['label']}'")
+            else:
+                worst["labels"] = max(worst["labels"], (abs(off), f"{it['cls']} '{it['label']}', {where}"))
+                if abs(off) > CENTRE_TOL: fail(where, f"centring: {it['cls']} '{it['label']}' is {off:+.2f}px off centre")
+            if icon is not None:   # on its label's capitals (D88)
+                counts["icons"] += 1
+                label = PUA.sub("", it["label"]).strip()
+                worst["icons"] = max(worst["icons"], (abs(icon), f"{it['cls']} '{label}', {where}"))
+                if abs(icon) > ICON_TOL:
+                    fail(where, f"icons: the icon of {it['cls']} '{label}' sits {icon:+.2f}px from its label's capitals (+ is low); "
+                                f"within {ICON_TOL}px, raised by --icon-rise (D88)")
+
+    def motion(self):
+        """The busy ring, with and without reduced motion."""
+        page = self.page
+        where = self.where
+        device = self.device
+        touch = self.touch
+        fail = self.st.fail
+        counts = self.st.counts
+        layout_only = {d for d, *_ in LAYOUT_DEVICES}   # the workbench and header only
+        for reduce in (False, True) if device not in layout_only else ():   # a phone and a desktop: the ring is no layout
+            page.emulate_media(reduced_motion="reduce" if reduce else "no-preference")
+            bz = page.evaluate(BUSY_JS, [*BUSY, reduce]); counts["busy"] += bz["n"]
+            for n in bz["out"]: fail(where, f"busy: {n}" + (" (reduced motion)" if reduce else ""))
+        page.emulate_media(reduced_motion="no-preference")
+        if page.evaluate("matchMedia('(pointer: coarse)').matches") != touch: fail(where, "setup: touch emulation changed during the checks")
+
+    def presses(self):
+        """The tool's lines run on the page: close, pick, step, help."""
+        page = self.page
+        where = self.where
+        fail = self.st.fail
+        counts = self.st.counts
+        cl = page.evaluate(CLOSE_JS, [VIEW_CLOSE.group(1) if VIEW_CLOSE else ""]); counts["closes"] += cl["n"]   # last: it leaves the tool's lines in the page
+        for n in cl["out"]: fail(where, f"close: {n}")
+        pk = page.evaluate(PICK_JS, [MORE_CLOSE.group(1) if MORE_CLOSE else ""]); counts["picks"] += pk["n"]   # it too leaves the tool's lines in the page
+        for n in pk["out"]: fail(where, f"close: {n}")
+        sp, pressed, below = stepper_presses(page, STEP_LINES.group(1) if STEP_LINES else "")   # it too leaves the tool's lines in the page
+        counts["presses"] += pressed; counts["below"] += below
+        for n in sp: fail(where, f"step: {n}")
+        hp = page.evaluate(HELP_PRESS_JS, [HELP_LINES.group(1) if HELP_LINES else ""]); counts["folds"] += hp["n"]   # it too leaves the tool's lines in the page
+        for n in hp["out"]: fail(where, f"help: {n}")
+
+    def shot(self):
+        """The real labels back, and the screenshot for the record."""
+        page = self.page
+        where = self.where
+        name = self.name
+        theme = self.theme
+        device = self.device
+        touch = self.touch
+        narrow = self.narrow
+        fail = self.st.fail
+        out = self.out
+        page.reload(); page.evaluate(SETTLE_JS)   # the real labels back, for the record
+        page.evaluate("scrollTo(0, 0)")            # a reload keeps the scroll the checks left
+        record(page, str(out / f"{name}-{theme}-{device}.png"), grow=not narrow)
+        if page.evaluate("matchMedia('(pointer: coarse)').matches") != touch: fail(where, "setup: the screenshot was drawn with touch emulation changed")
+        page.close()
+
+
 def main():
     sys.stdout.reconfigure(encoding="utf-8")   # a message may quote a label with an icon or "…" in it
     args = parse_args()
@@ -2008,9 +2326,8 @@ def main():
     previews = [p for p in every if not args.only or p.parent.name in args.only]
     filtered = bool(args.only or args.device or args.theme)
     run = " fallbacks" if args.fallbacks else ""   # the pass names itself in every failure
-    layout_only = {d for d, *_ in LAYOUT_DEVICES}   # the workbench and header only
     st = Tally(run)
-    fail, counts, worst = st.fail, st.counts, st.worst
+    fail, counts = st.fail, st.counts
     static_checks(every, fail, counts)
     engine, skipped = args.browser, st.skipped
     if engine != "chromium": skipped.update(ENGINE_GAPS)
@@ -2025,142 +2342,7 @@ def main():
         if not re.search(ENGINES[engine], ua): fail("run", f"setup: asked for {engine}, but the page runs in {ua}")
         sheets = fallback_sheets(pathlib.Path(tmp) / "fallbacks", fail) if args.fallbacks else \
             dict(tokens=(root / "tokens.css").as_uri(), bundle=(root / "components/bundle.css").as_uri())
-        for device, opts, beside in DEVICES + LAYOUT_DEVICES:
-            for theme in themes:
-                if (args.device and device not in args.device) or (args.theme and theme not in args.theme):
-                    continue
-                ctx = browser.new_context(device_scale_factor=DPR, **opts); ctx.add_init_script(PRELUDE)
-                touch = opts.get("has_touch", False)
-                narrow = opts["viewport"]["width"] < BP_PX
-                for p in previews:
-                    if device in layout_only and not re.search(r"ws-(workbench|header)\b", p.read_text(encoding="utf-8")):
-                        continue
-                    name, where = p.parent.name, f"{p.parent.name} {theme} {device}{run}"
-                    html = pathlib.Path(tmp) / f"{name}-{theme}-{device}.html"
-                    html.write_text(PAGE.format(theme=theme, fragment=p.read_text(encoding="utf-8"), **sheets), encoding="utf-8")
-                    page = ctx.new_page(); cdp = ctx.new_cdp_session(page) if engine == "chromium" else None
-                    for d in ("DOM", "CSS") if cdp else (): cdp.send(f"{d}.enable")
-                    page.goto(html.as_uri())
-                    for f in page.evaluate(SETTLE_JS): fail(where, f"fonts: {f} did not load")
-                    st.pages += 1
-                    for f in page.evaluate(FACES_JS) if args.fallbacks else ():   # the overrides are out, as the engine read the copy (D60)
-                        st.faces += 1
-                        if f["over"] != ["normal"] * 3:
-                            fail(where, f"setup: fallbacks: {f['face']} is loaded with ascent, descent and line-gap overrides {', '.join(f['over'])}; the pass draws it with none, as released Safari does (D60)")
-                    hid = page.evaluate(HIDDEN_JS); counts["hidden"] += hid["n"]   # first: it leaves the page as it was
-                    for n in hid["out"]: fail(where, f"hidden: {n}")
-                    if cdp:
-                        fallbacks, drawn, unread = font_fallbacks(page, cdp); counts["fonts"] += drawn
-                        for f in fallbacks: fail(where, f"fonts: {f}")
-                        for u in unread: fail(where, f"setup: the font walk read no font for <{u}>, which draws text: it read a layout not yet made, where any fallback passes")
-                    for n in icon_names(page, cdp): fail(where, f"names: icon glyph in {n}")
-                    lay = page.evaluate(LAYOUT_JS, [SIZED, AT_LEAST, WIDE, SHORT, args.fallbacks])
-                    for a in lay["areas"]:
-                        if a != "none": fail(where, f"setup: fallbacks: the open View… menu is anchored (position-area {a}); the pass draws it as a browser without position-area does (D60)")
-                    if lay["coarse"] != touch: fail(where, f"setup: touch emulation is {'on' if lay['coarse'] else 'off'}, expected {'on' if touch else 'off'}")
-                    if narrow and name not in FIXED_SIZE:
-                        if lay["scroll"] > 0: fail(where, f"overflow: page scrolls sideways by {lay['scroll']}px")
-                        for c in lay["cut"]: fail(where, f"overflow: {c}")
-                    if not narrow or name not in FIXED_SIZE:
-                        for c in lay["spill"]: fail(where, f"overflow: {c}")
-                    for kind, msgs in lay["out"].items():   # stage, notice, plan, names, live, data, rail
-                        for n in msgs: fail(where, f"{kind}: {n}")
-                    if lay["scheme"] != theme: fail(where, f"scheme: color-scheme is '{lay['scheme']}', the theme is {theme}")
-                    for h in lay["hints"]:
-                        if not (h["touch"] if touch else h["fine"]) or (h["fine"] if touch else h["touch"]):
-                            fail(where, f"hints: the status bar shows the mouse hint {'yes' if h['fine'] else 'no'}, the touch hint {'yes' if h['touch'] else 'no'}")
-                    counts["primary"] += lay["primaries"]
-                    if lay["primaries"] > 1: fail(where, f"primary: {lay['primaries']} primary buttons in view; at most one (Button)")
-                    for u in lay["units"]:
-                        if not u["ok"]: fail(where, f"units: '{u['label']}' gets a text keyboard; give it inputmode=\"decimal\" (Field)")
-                    for side in lay["layouts"]:
-                        counts["layouts"] += 1
-                        if side != beside:
-                            vp, place = opts["viewport"], lambda s: "beside the stage" if s else "under the stage"
-                            fail(where, f"layout: the sidebar is {place(side)} on a {vp['width']} x {vp['height']} screen, where it goes {place(not side)} (D25, D41, D75)")
-                    for k, v in lay["seen"].items(): counts[k] += v
-                    st.unanchored += lay["unanchored"]
-                    if touch and lay["controlH"] < TAP_MIN - 0.01: fail(where, f"height: control-h is {lay['controlH']:.2f}px on a touch screen; at least {TAP_MIN}px (WCAG 2.5.5)")
-                    stp = page.evaluate(STEPPER_JS); counts["steppers"] += stp["n"]   # before the labels are rewritten
-                    for n in stp["out"]: fail(where, f"stepper: {n}")
-                    hlp = page.evaluate(HELP_JS); counts["helps"] += hlp["n"]; counts["iconed"] += hlp["buttons"]   # before the labels are rewritten
-                    for n in hlp["out"]: fail(where, f"help: {n}")
-                    sel = page.evaluate(SELECT_JS, [sorted(families)]); counts["selects"] += sel["n"]
-                    for n in sel["out"]: fail(where, f"select: {n}")
-                    chev, measured = chevron_spots(page, sel); counts["chevrons"] += measured
-                    for n in chev: fail(where, f"select: {n}")
-                    ui = page.evaluate(MENUS_JS, [WIDE, SHORT, HEADER, LANDSCAPE])
-                    for k, v in ui["seen"].items(): counts[k] += v
-                    for kind, msgs in ui["out"].items():
-                        for n in msgs: fail(where, f"{kind}: {n}")
-                    foc = page.evaluate(FOCUS_JS); counts["focus"] += foc["n"]
-                    for n in foc["out"]: fail(where, f"view: {n}")
-                    states = page.evaluate(STATES_JS, [RING_MIN])
-                    for k, v in states["seen"].items(): counts[k] += v
-                    for n in states["out"]: fail(where, f"states: {n}")
-                    if cdp:
-                        hov, hovered, runs = hover_changes(page, cdp); counts["hovers"] += hovered; counts["text"] += runs
-                        for n in hov: fail(where, n if n.startswith("text: ") else f"states: {n}")
-                    txt = page.evaluate(TEXT_JS, [None]); counts["text"] += txt["n"]
-                    for n in txt["out"]: fail(where, f"text: {n}")
-                    for c in lay["choice"]:
-                        counts["choices"] += not c.get("raw")
-                        if not c["ok"]: fail(where, f"choice: {c['label']}" if c.get("raw") else f"choice: '{c['label']}' ({'chosen' if c['checked'] else 'not chosen'}) is drawn wrong")
-                    for h in lay["heights"]:
-                        counts["sized"] += 1
-                        if (abs(h["h"] - lay["controlH"]) if h["exact"] else lay["controlH"] - h["h"]) > 0.5:
-                            fail(where, f"height: {h['cls']} '{h['label']}' is {h['h']:.2f}px, control-h is {lay['controlH']:.2f}px; "
-                                        + ("a control of one line is exactly control-h tall (D68)" if h["exact"] else "it is at least control-h tall"))
-                    for i in range(page.evaluate("(sel) => document.querySelectorAll(sel).length", MARKS)):
-                        counts["marks"] += 1
-                        label, off = mark_offset(page, i)
-                        if off is None: fail(where, f"marks: no box with a glyph in it found in '{label}'"); continue
-                        worst["marks"] = max(worst["marks"], (max(map(abs, off)), f"'{label}', {where}"))
-                        if max(map(abs, off)) > CENTRE_TOL: fail(where, f"marks: the tick in '{label}' is {off[0]:+.2f}px across and {off[1]:+.2f}px down from its box's centre")
-                    for i in range(page.evaluate("(sel) => document.querySelectorAll(sel).length", ".ws-help-toggle")):
-                        counts["alone"] += 1
-                        label, off = help_offset(page, i)
-                        if off is None: fail(where, f"help: no icon drawn in the help toggle '{label}'"); continue
-                        worst["help icons"] = max(worst["help icons"], (max(map(abs, off)), f"'{label}', {where}"))
-                        if max(map(abs, off)) > CENTRE_TOL:
-                            fail(where, f"help: the icon of the help toggle '{label}' is {off[0]:+.2f}px across and {off[1]:+.2f}px down from its box's centre; "
-                                        "an icon alone sits on the box's centre, raised by --icon-rise as beside a label (D94)")
-                    for i, it in enumerate(page.evaluate(PROBE_JS, [CONTROLS]) if "controls" not in skipped else ()):
-                        counts["controls"] += 1
-                        off, icon, over = centring(page, i)
-                        if over: fail(where, f"centring: {it['cls']} '{it['label']}' {over}")
-                        elif off is None: fail(where, f"centring: no label ink found in {it['cls']} '{it['label']}'")
-                        else:
-                            worst["labels"] = max(worst["labels"], (abs(off), f"{it['cls']} '{it['label']}', {where}"))
-                            if abs(off) > CENTRE_TOL: fail(where, f"centring: {it['cls']} '{it['label']}' is {off:+.2f}px off centre")
-                        if icon is not None:   # on its label's capitals (D88)
-                            counts["icons"] += 1
-                            label = PUA.sub("", it["label"]).strip()
-                            worst["icons"] = max(worst["icons"], (abs(icon), f"{it['cls']} '{label}', {where}"))
-                            if abs(icon) > ICON_TOL:
-                                fail(where, f"icons: the icon of {it['cls']} '{label}' sits {icon:+.2f}px from its label's capitals (+ is low); "
-                                            f"within {ICON_TOL}px, raised by --icon-rise (D88)")
-                    for reduce in (False, True) if device not in layout_only else ():   # a phone and a desktop: the ring is no layout
-                        page.emulate_media(reduced_motion="reduce" if reduce else "no-preference")
-                        bz = page.evaluate(BUSY_JS, [*BUSY, reduce]); counts["busy"] += bz["n"]
-                        for n in bz["out"]: fail(where, f"busy: {n}" + (" (reduced motion)" if reduce else ""))
-                    page.emulate_media(reduced_motion="no-preference")
-                    if page.evaluate("matchMedia('(pointer: coarse)').matches") != touch: fail(where, "setup: touch emulation changed during the checks")
-                    cl = page.evaluate(CLOSE_JS, [VIEW_CLOSE.group(1) if VIEW_CLOSE else ""]); counts["closes"] += cl["n"]   # last: it leaves the tool's lines in the page
-                    for n in cl["out"]: fail(where, f"close: {n}")
-                    pk = page.evaluate(PICK_JS, [MORE_CLOSE.group(1) if MORE_CLOSE else ""]); counts["picks"] += pk["n"]   # it too leaves the tool's lines in the page
-                    for n in pk["out"]: fail(where, f"close: {n}")
-                    sp, pressed, below = stepper_presses(page, STEP_LINES.group(1) if STEP_LINES else "")   # it too leaves the tool's lines in the page
-                    counts["presses"] += pressed; counts["below"] += below
-                    for n in sp: fail(where, f"step: {n}")
-                    hp = page.evaluate(HELP_PRESS_JS, [HELP_LINES.group(1) if HELP_LINES else ""]); counts["folds"] += hp["n"]   # it too leaves the tool's lines in the page
-                    for n in hp["out"]: fail(where, f"help: {n}")
-                    page.reload(); page.evaluate(SETTLE_JS)   # the real labels back, for the record
-                    page.evaluate("scrollTo(0, 0)")            # a reload keeps the scroll the checks left
-                    record(page, str(out / f"{name}-{theme}-{device}.png"), grow=not narrow)
-                    if page.evaluate("matchMedia('(pointer: coarse)').matches") != touch: fail(where, "setup: the screenshot was drawn with touch emulation changed")
-                    page.close()
-                ctx.close()
+        Drive(browser, tmp, sheets, previews, args, st, out, engine).all_devices()
         if not args.device or "forced" in args.device:
             forced_pass(browser, previews, sheets, tmp, args, st, engine)
         if not args.device or "sidebar" in args.device:

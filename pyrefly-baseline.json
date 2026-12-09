@@ -106,38 +106,17 @@
       "severity": "error"
     },
     {
-      "column": 5,
-      "path": "scripts/check-previews.py",
-      "name": "missing-attribute",
-      "concise_description": "Object of class `TextIO` has no attribute `reconfigure`",
-      "severity": "error"
-    },
-    {
-      "column": 26,
-      "path": "scripts/check-previews.py",
-      "name": "bad-index",
-      "concise_description": "Cannot index into `bool`",
-      "severity": "error"
-    },
-    {
-      "column": 61,
+      "column": 49,
       "path": "scripts/check-previews.py",
       "name": "missing-attribute",
       "concise_description": "Object of class `NoneType` has no attribute `send`",
       "severity": "error"
     },
     {
-      "column": 86,
+      "column": 5,
       "path": "scripts/check-previews.py",
-      "name": "bad-index",
-      "concise_description": "Cannot index into `bool`",
-      "severity": "error"
-    },
-    {
-      "column": 102,
-      "path": "scripts/check-previews.py",
-      "name": "bad-index",
-      "concise_description": "Cannot index into `bool`",
+      "name": "missing-attribute",
+      "concise_description": "Object of class `TextIO` has no attribute `reconfigure`",
       "severity": "error"
     },
     {
