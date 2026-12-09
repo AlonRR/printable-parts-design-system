@@ -1906,7 +1906,8 @@ def parse_args():
 
 class Tally:
     """What a run found and counted: its failures, the pages it drew, what it looked at, what it skipped."""
-    def __init__(self):
+    def __init__(self, run):
+        self.run = run   # " fallbacks" on the fallbacks pass: it names itself in every failure
         self.bad, self.pages, self.unanchored, self.faces = 0, 0, 0, 0
         self.skipped = {}
         self.worst = {"labels": (0.0, "none measured"), "icons": (0.0, "none measured"), "marks": (0.0, "none measured"), "help icons": (0.0, "none measured")}   # the largest offsets, for the record
@@ -1951,6 +1952,52 @@ def finish(t, args, previews, filtered, version, engine, out):
     print("%d failing" % t.bad)
     return 1 if t.bad else 0
 
+def forced_pass(browser, previews, sheets, tmp, args, st, engine):
+    """Forced colours, once per preview, in the light theme on a desktop."""
+    skipped, counts, fail, run = st.skipped, st.counts, st.fail, st.run
+    # Forced colours (Windows High Contrast and the like): the browser keeps only system colours, so
+    # every state must still look like itself in them. Once per preview, in the light theme on a
+    # desktop, as the user's palette replaces both themes alike. Only where the engine draws them:
+    # Playwright's WebKit matches (forced-colors: active) but keeps the author's colours (measured),
+    # so there the check would compare the normal look and pass; a probe tells, and the run says it
+    # skipped.
+    ctx = browser.new_context(device_scale_factor=DPR, forced_colors="active", **next(o for d, o, _ in DEVICES if d == "desktop"))
+    ctx.add_init_script(PRELUDE)
+    first = ctx.new_page(); first.set_content('<p style="color:rgb(255, 0, 0)">x</p>')
+    if first.evaluate("getComputedStyle(document.querySelector('p')).color") == "rgb(255, 0, 0)":
+        skipped["forced"] = f"{engine} emulates the media query but keeps the author's colours"
+    first.close()
+    for p in previews if "forced" not in skipped else ():
+        name, where = p.parent.name, f"{p.parent.name} forced-colors desktop{run}"
+        html = pathlib.Path(tmp) / f"{name}-forced.html"
+        html.write_text(PAGE.format(theme=themes[0], fragment=p.read_text(encoding="utf-8"), **sheets), encoding="utf-8")
+        page = ctx.new_page(); page.goto(html.as_uri()); page.evaluate(SETTLE_JS)
+        if not page.evaluate("matchMedia('(forced-colors: active)').matches"): fail(where, "setup: forced colours are not on")
+        fc = page.evaluate(FORCED_JS); counts["forced"] += fc["n"]
+        for n in fc["out"]: fail(where, f"forced: {n}")
+        chev, measured = chevron_spots(page, page.evaluate(SELECT_JS, [sorted(families)]), forced=True); counts["forced"] += measured
+        for n in chev: fail(where, f"select: {n}")
+        page.close()
+    ctx.close()
+
+def sidebar_pass(browser, previews, sheets, tmp, st):
+    """The least sidebar (D98), every component a tool puts in it."""
+    counts, fail, run = st.counts, st.fail, st.run
+    # The least sidebar (D98): every component a tool puts in the sidebar, in one as wide as side by side
+    # makes it on the narrowest screen that goes so, on a touch screen, where controls are tallest
+    ctx = browser.new_context(device_scale_factor=1, viewport={"width": 960, "height": 800}, has_touch=True, is_mobile=True)
+    ctx.add_init_script(PRELUDE)
+    for p in (p for p in previews if p.parent.name not in SIDEBAR_OUT):
+        name = p.parent.name
+        body = f'<aside class="ws-side" style="width:{SIDEBAR_W}px"><div class="ws-controls">{p.read_text(encoding="utf-8")}</div></aside>'
+        html = pathlib.Path(tmp) / f"{name}-sidebar.html"
+        html.write_text(PAGE.format(theme=themes[0], fragment=body, **sheets), encoding="utf-8")
+        page = ctx.new_page(); page.goto(html.as_uri()); page.evaluate(SETTLE_JS)
+        counts["sidebar"] += 1
+        for n in page.evaluate(SIDEBAR_JS, [SIDEBAR_W]): fail(f"{name} sidebar {SIDEBAR_W:g}px{run}", f"sidebar: {n}")
+        page.close()
+    ctx.close()
+
 def main():
     sys.stdout.reconfigure(encoding="utf-8")   # a message may quote a label with an icon or "…" in it
     args = parse_args()
@@ -1962,7 +2009,7 @@ def main():
     filtered = bool(args.only or args.device or args.theme)
     run = " fallbacks" if args.fallbacks else ""   # the pass names itself in every failure
     layout_only = {d for d, *_ in LAYOUT_DEVICES}   # the workbench and header only
-    st = Tally()
+    st = Tally(run)
     fail, counts, worst = st.fail, st.counts, st.worst
     static_checks(every, fail, counts)
     engine, skipped = args.browser, st.skipped
@@ -2114,46 +2161,10 @@ def main():
                     if page.evaluate("matchMedia('(pointer: coarse)').matches") != touch: fail(where, "setup: the screenshot was drawn with touch emulation changed")
                     page.close()
                 ctx.close()
-        # Forced colours (Windows High Contrast and the like): the browser keeps only system colours, so
-        # every state must still look like itself in them. Once per preview, in the light theme on a
-        # desktop, as the user's palette replaces both themes alike. Only where the engine draws them:
-        # Playwright's WebKit matches (forced-colors: active) but keeps the author's colours (measured),
-        # so there the check would compare the normal look and pass; a probe tells, and the run says it
-        # skipped.
         if not args.device or "forced" in args.device:
-            ctx = browser.new_context(device_scale_factor=DPR, forced_colors="active", **next(o for d, o, _ in DEVICES if d == "desktop"))
-            ctx.add_init_script(PRELUDE)
-            first = ctx.new_page(); first.set_content('<p style="color:rgb(255, 0, 0)">x</p>')
-            if first.evaluate("getComputedStyle(document.querySelector('p')).color") == "rgb(255, 0, 0)":
-                skipped["forced"] = f"{engine} emulates the media query but keeps the author's colours"
-            first.close()
-            for p in previews if "forced" not in skipped else ():
-                name, where = p.parent.name, f"{p.parent.name} forced-colors desktop{run}"
-                html = pathlib.Path(tmp) / f"{name}-forced.html"
-                html.write_text(PAGE.format(theme=themes[0], fragment=p.read_text(encoding="utf-8"), **sheets), encoding="utf-8")
-                page = ctx.new_page(); page.goto(html.as_uri()); page.evaluate(SETTLE_JS)
-                if not page.evaluate("matchMedia('(forced-colors: active)').matches"): fail(where, "setup: forced colours are not on")
-                fc = page.evaluate(FORCED_JS); counts["forced"] += fc["n"]
-                for n in fc["out"]: fail(where, f"forced: {n}")
-                chev, measured = chevron_spots(page, page.evaluate(SELECT_JS, [sorted(families)]), forced=True); counts["forced"] += measured
-                for n in chev: fail(where, f"select: {n}")
-                page.close()
-            ctx.close()
-        # The least sidebar (D98): every component a tool puts in the sidebar, in one as wide as side by side
-        # makes it on the narrowest screen that goes so, on a touch screen, where controls are tallest
+            forced_pass(browser, previews, sheets, tmp, args, st, engine)
         if not args.device or "sidebar" in args.device:
-            ctx = browser.new_context(device_scale_factor=1, viewport={"width": 960, "height": 800}, has_touch=True, is_mobile=True)
-            ctx.add_init_script(PRELUDE)
-            for p in (p for p in previews if p.parent.name not in SIDEBAR_OUT):
-                name = p.parent.name
-                body = f'<aside class="ws-side" style="width:{SIDEBAR_W}px"><div class="ws-controls">{p.read_text(encoding="utf-8")}</div></aside>'
-                html = pathlib.Path(tmp) / f"{name}-sidebar.html"
-                html.write_text(PAGE.format(theme=themes[0], fragment=body, **sheets), encoding="utf-8")
-                page = ctx.new_page(); page.goto(html.as_uri()); page.evaluate(SETTLE_JS)
-                counts["sidebar"] += 1
-                for n in page.evaluate(SIDEBAR_JS, [SIDEBAR_W]): fail(f"{name} sidebar {SIDEBAR_W:g}px{run}", f"sidebar: {n}")
-                page.close()
-            ctx.close()
+            sidebar_pass(browser, previews, sheets, tmp, st)
         if not args.device or "theme" in args.device:
             counts["theme"] += theme_init(browser, fail)
         browser.close()
