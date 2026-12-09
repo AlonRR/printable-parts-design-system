@@ -562,3 +562,13 @@ An ID cited with an owner ("Skådis Air's A255") belongs to that repository, not
   catches a new error at a baselined column. Measured: the gate passes on the repository (exit 0)
   and refuses a function returning `"x"` as an `int` (exit 1); `tests/test-workflow.sh` refuses a
   workflow without the check or without its baseline.
+- **D107** (8 Dec 2026): The functions over the nesting limit (3 blocks) are flattened now, not when
+  next touched; the owner chose (b), sent through the session board. The limits are the owner's
+  complexity ratchet's: complexity 10 and nesting 3. The work is behaviour-preserving, one function
+  or phase to a commit, on the branch `refactor/flatten-scripts`; where a line had no control that
+  refuses its failure, the control comes first, in a commit of its own.
+- **D108** (9 Dec 2026): For this refactor the full local gate runs once per pushed batch, not
+  before every commit; the owner chose (a). Why: one gate took 4 h 45 min under load. Each commit
+  still runs the quick checks (pre-commit, Pyrefly, both complexity limits, a run of the changed
+  script's own previews compared with the base), and a batch is pushed only after the whole gate
+  passes on the stack.
