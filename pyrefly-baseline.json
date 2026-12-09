@@ -71,7 +71,7 @@
       "severity": "error"
     },
     {
-      "column": 81,
+      "column": 89,
       "path": "scripts/check-previews.py",
       "name": "unsupported-operation",
       "concise_description": "`None` is not subscriptable",

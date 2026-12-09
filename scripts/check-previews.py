@@ -1672,6 +1672,22 @@ def centring(page, i):
     caps, icon = ink(s["runs"]), s.get("icon") and ink([s["icon"]])
     return (caps - im.height / 2 / DPR if caps else None), (icon - caps if icon and caps else None), None
 
+def flood_patch(seed, left):
+    """The points of left joined to seed, up, down, left or right; taken out of left."""
+    todo, patch = [seed], []
+    while todo:
+        x, y = todo.pop(); patch.append((x, y))
+        for q in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
+            if q in left: left.remove(q); todo.append(q)
+    return patch
+
+def largest_patch(left):
+    """The largest patch of the points in left (emptied), [] for none."""
+    box = []
+    while left:
+        box = max(box, flood_patch(left.pop(), left), key=len)
+    return box
+
 def mark_offset(page, i):
     """Scroll mark i into view; its label, and the offset of its glyph's ink centre from its box's
     centre (px, + is right and low), or None when no box or no glyph is drawn."""
@@ -1680,14 +1696,7 @@ def mark_offset(page, i):
     d = lambda p, c: sum(abs(a - b) for a, b in zip(p, c))
     # The box is the largest patch of its colour: the control's own rounded border, the same colour,
     # reaches into the corners of the clip.
-    left, box = {(x, y) for y in range(im.height) for x in range(im.width) if d(px[x, y], s["box"]) < 30}, []
-    while left:
-        todo, patch = [left.pop()], []
-        while todo:
-            x, y = todo.pop(); patch.append((x, y))
-            for q in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
-                if q in left: left.remove(q); todo.append(q)
-        box = max(box, patch, key=len)
+    box = largest_patch({(x, y) for y in range(im.height) for x in range(im.width) if d(px[x, y], s["box"]) < 30})
     if not box:
         return s["label"], None
     xs, ys, e = [x for x, _ in box], [y for _, y in box], round(s["edge"] * DPR)   # inside the border, the box is filled
