@@ -385,35 +385,56 @@ def theme_server(page_html):
             route.fulfill(status=404, body="")
     return serve
 
+THEME_WHERE = "theme-init.js"   # what a theme failure names
+
+def theme_said(v):
+    return "unset" if v is None else f'"{v}"'
+
+def theme_seed(ctx, stored, key):
+    """Seed the context's storage before any script runs: refused, a value, or left empty."""
+    if stored == REFUSED:
+        ctx.add_init_script("Object.defineProperty(window, 'localStorage', { configurable: true, get() { throw new DOMException('The operation is insecure.', 'SecurityError'); } });")
+    elif stored is not None:
+        ctx.add_init_script(f"localStorage.setItem({json.dumps(key or THEME_KEY)}, {json.dumps(stored)});")
+
+def theme_setup_check(fail, case, stored, system, r, errors):
+    """The case ran as asked (its storage and the system's setting), and theme-init.js threw nothing."""
+    if r["got"] != stored or r["dark"] != (system == "dark"):
+        fail(THEME_WHERE, f"setup: {case}: storage reads {r['got']!r} and the system is {'dark' if r['dark'] else 'light'}; the case asks for {stored!r} and {system}")
+    for e in errors:
+        fail(THEME_WHERE, f"theme: {case}: theme-init.js threw: {e}")
+
+def theme_verdict(fail, case, want, r):
+    """What the page read, against the theme wanted: when it was set, and when it was first drawn."""
+    said = theme_said
+    if r["atScript"] != want and r["end"] == want:
+        fail(THEME_WHERE, f"theme: {case}: data-theme is {said(r['atScript'])} when theme-init.js has run and {said(want)} only later, after the first paint; it is set as the script runs, before the stylesheet (D58)")
+    elif r["atScript"] != want:
+        fail(THEME_WHERE, f"theme: {case}: data-theme is {said(r['atScript'])} when theme-init.js has run, before the stylesheet; it should be {said(want)} (D58)")
+    elif r["atStyle"] != want:
+        fail(THEME_WHERE, f"theme: {case}: the page is first drawn with color-scheme {r['atStyle']}, not {want}")
+    elif r["end"] != want:
+        fail(THEME_WHERE, f"theme: {case}: data-theme ends as {said(r['end'])}, not {said(want)}")
+
+def theme_case(browser, fail, case, stored, system, key, want):
+    """One of THEME_CASES in a fresh context: load the page, read what theme-init.js left, judge it."""
+    ctx = browser.new_context(color_scheme=system)
+    ctx.route(THEME_ORIGIN + "**", theme_server(THEME_PAGE.format(key=f' data-key="{key}"' if key else "")))
+    theme_seed(ctx, stored, key)
+    page, errors = ctx.new_page(), []
+    page.on("pageerror", lambda e: errors.append(e.message))
+    page.goto(THEME_ORIGIN)
+    r = page.evaluate(THEME_READ_JS, [key or THEME_KEY])
+    theme_setup_check(fail, case, stored, system, r, errors)
+    theme_verdict(fail, case, want, r)
+    ctx.close()
+
 def theme_init(browser, fail):
     """Run theme-init.js in a page per THEME_CASES; returns how many cases ran (D58)."""
-    where, said = "theme-init.js", lambda v: "unset" if v is None else f'"{v}"'
     if not THEME_INIT.is_file():
-        fail(where, "theme: no theme-init.js; a tool loads it first in its head (D58)"); return 0
+        fail(THEME_WHERE, "theme: no theme-init.js; a tool loads it first in its head (D58)"); return 0
     for case, stored, system, key, want in THEME_CASES:
-        ctx = browser.new_context(color_scheme=system)
-        ctx.route(THEME_ORIGIN + "**", theme_server(THEME_PAGE.format(key=f' data-key="{key}"' if key else "")))
-        if stored == REFUSED:
-            ctx.add_init_script("Object.defineProperty(window, 'localStorage', { configurable: true, get() { throw new DOMException('The operation is insecure.', 'SecurityError'); } });")
-        elif stored is not None:
-            ctx.add_init_script(f"localStorage.setItem({json.dumps(key or THEME_KEY)}, {json.dumps(stored)});")
-        page, errors = ctx.new_page(), []
-        page.on("pageerror", lambda e: errors.append(e.message))
-        page.goto(THEME_ORIGIN)
-        r = page.evaluate(THEME_READ_JS, [key or THEME_KEY])
-        if r["got"] != stored or r["dark"] != (system == "dark"):
-            fail(where, f"setup: {case}: storage reads {r['got']!r} and the system is {'dark' if r['dark'] else 'light'}; the case asks for {stored!r} and {system}")
-        for e in errors:
-            fail(where, f"theme: {case}: theme-init.js threw: {e}")
-        if r["atScript"] != want and r["end"] == want:
-            fail(where, f"theme: {case}: data-theme is {said(r['atScript'])} when theme-init.js has run and {said(want)} only later, after the first paint; it is set as the script runs, before the stylesheet (D58)")
-        elif r["atScript"] != want:
-            fail(where, f"theme: {case}: data-theme is {said(r['atScript'])} when theme-init.js has run, before the stylesheet; it should be {said(want)} (D58)")
-        elif r["atStyle"] != want:
-            fail(where, f"theme: {case}: the page is first drawn with color-scheme {r['atStyle']}, not {want}")
-        elif r["end"] != want:
-            fail(where, f"theme: {case}: data-theme ends as {said(r['end'])}, not {said(want)}")
-        ctx.close()
+        theme_case(browser, fail, case, stored, system, key, want)
     return len(THEME_CASES)
 
 def without_blocks(css, start):
