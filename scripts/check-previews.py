@@ -1245,6 +1245,146 @@ STEP_JS = """([i, op, value, type, sign]) => {
            focused: document.activeElement === f, appearance: getComputedStyle(f).appearance };
 }"""
 
+def step_g(v):
+    return f"{v:g}"
+
+def step_decimals(t):
+    """The decimals a number written as text has."""
+    return len(t.split(".")[1]) if "." in t else 0
+
+def step_limits(s, name, out):
+    """A Stepper's (step, min, max), or None when it has none to press by: not a number (said in out), or no step above 0 (check 33 says so)."""
+    try:
+        step = float(s["step"])
+        lo = float(s["min"]) if s["min"] else -math.inf
+        hi = float(s["max"]) if s["max"] else math.inf
+    except ValueError:
+        out.append(f"'{name}' has a data-step, data-min or data-max that is not a number"); return None
+    return (step, lo, hi) if step > 0 else None
+
+class StepRow:
+    """One Stepper the check presses (D56): its limits, what a press should give, and what is wrong with
+    the presses made, which goes to out."""
+    def __init__(self, page, i, s, name, out, limits):
+        self.page, self.i, self.s, self.name, self.out = page, i, s, name, out
+        self.step, self.lo, self.hi = limits
+        self.places = step_decimals(s["step"])
+        self.base = self.lo if math.isfinite(self.lo) else 0.0
+
+    def want(self, v, sign, typed):
+        """What a press from v gives: nothing at its limit; else a step, onto the steps where it keeps
+        to them, as many decimals as the step or the value typed has (no more: 0.1 + 0.2 is 0.3)."""
+        if (sign > 0 and v >= self.hi) or (sign < 0 and v <= self.lo):
+            return v
+        q = (v - self.base) / self.step
+        nxt = self.base + ((math.floor(q + 1e-9) + 1) if sign > 0 else (math.ceil(q - 1e-9) - 1)) * self.step if self.s["onStep"] else v + sign * self.step
+        return round(min(self.hi, max(self.lo, nxt)), max(self.places, step_decimals(typed)))
+
+    def send(self, text, sign, how, kind):
+        """Type text into the field, then press: '↑'/'↓' or ArrowUp/ArrowDown. The field as it reads
+        afterwards and the key's name, or None when the field takes no focus (said in out)."""
+        if how == "button":
+            return self.page.evaluate(STEP_JS, [self.i, "set+click", text, kind, sign]), ("'↑'" if sign > 0 else "'↓'")
+        r = self.page.evaluate(STEP_JS, [self.i, "set+focus", text, kind])
+        if not r["focused"]:
+            self.out.append(f"the field of '{self.name}' does not take focus"); return None
+        self.page.keyboard.press("ArrowUp" if sign > 0 else "ArrowDown")
+        r = self.page.evaluate(STEP_JS, [self.i, "read", None, kind])
+        return r, ("ArrowUp" if sign > 0 else "ArrowDown")
+
+    def wrong_move(self, what, text, frm, exp, got, r, sign):
+        """What is wrong with a press that did not give what it should."""
+        g, lo, hi = step_g, self.lo, self.hi
+        q = (frm - self.base) / self.step
+        if exp < 0 <= frm and not got < 0:
+            return f"{what} from {text} gives {r['value']}; a value below zero, down to {g(lo)}, is reached this way, as the decimal keypad has no minus sign"
+        if got > hi + 1e-9 or got < lo - 1e-9:
+            return f"{what} goes past its limit: {text} to {r['value']}, where it stops at {g(hi if sign > 0 else lo)}"
+        if "," in text:
+            return f"{what} moves '{text}', a decimal comma, to {r['value']}, not to {g(exp)}"
+        if self.s["onStep"] and abs(q - round(q)) > 1e-9:
+            return f"{what} moves {text} to {r['value']}, not onto its steps, {g(exp)} (data-on-step, counted from {g(self.base)})"
+        return f"{what} moves {text} to {r['value']}, not to {g(exp)}, a step of {g(self.step)}"
+
+    def check_marks(self, got, r):
+        """At a limit the button says so (aria-disabled), and only there."""
+        g, lo, hi, name = step_g, self.lo, self.hi, self.name
+        for b, at, lim, mark in (("'↓'", got <= lo, "min", r["down"]), ("'↑'", got >= hi, "max", r["up"])):
+            if at and mark != "true":
+                self.out.append(f"at its {lim}, {g(got)}, {b} in '{name}' does not say so: aria-disabled is {mark}; a button at a limit says so and keeps its focus")
+            elif not at and mark == "true":
+                self.out.append(f"{b} in '{name}' says it is at a limit (aria-disabled) at {g(got)}, between {g(lo)} and {g(hi)}")
+
+    def check_moved(self, what, text, frm, exp, got, r):
+        """A press that gave what it should: one input event if it moved, none if not, and the marks."""
+        moved = abs(exp - frm) > 1e-12
+        if r["inputs"] != (1 if moved else 0):
+            self.out.append(f"{what} from {text} fires {r['inputs']} input events; " + ("one per change, so the tool updates the part" if moved else "none at a limit, as nothing changed"))
+        self.check_marks(got, r)
+
+    def press(self, text, sign, how, kind: str = "text"):
+        """Type text into the field, then press. Says what went wrong; the value reached, or None."""
+        sent = self.send(text, sign, how, kind)
+        if sent is None:
+            return None
+        r, key = sent
+        frm = float(text.replace(",", "."))
+        exp = self.want(frm, sign, text.replace(",", "."))
+        try:
+            got = float(r["value"].replace(",", ".")) if r["value"].strip() else math.nan
+        except ValueError:
+            got = math.nan
+        what = f"{key} in '{self.name}'" + (" as a type=number field" if kind == "number" else "")
+        if not abs(got - exp) < 1e-9:
+            self.out.append(self.wrong_move(what, text, frm, exp, got, r, sign))
+            return got
+        self.check_moved(what, text, frm, exp, got, r)
+        return got
+
+    def press_steps(self, v0, half):
+        for how in ("button", "key"):
+            for sign in (1, -1):
+                self.press(step_g(v0), sign, how)                          # a step either way
+        for sign in (1, -1):
+            self.press(half(v0 + self.step / 2), sign, "button")           # from between two steps
+
+    def press_limits(self, half):
+        g = step_g
+        for lim, sign in ((self.hi, 1), (self.lo, -1)):
+            if math.isfinite(lim):
+                self.press(half(lim - sign * self.step / 2), sign, "button")   # half a step short: stops at the limit
+                self.press(g(lim), sign, "button")                    # at the limit: nothing moves
+                self.press(g(lim), sign, "key")
+
+    def press_below_zero(self):
+        """1 when a press reached below zero from 0, by the button and by the key; else 0."""
+        if self.lo >= 0:
+            return 0
+        reached = [self.press("0", -1, how) for how in ("button", "key")]
+        return int(all(v is not None and v < 0 for v in reached))
+
+    def press_other_ways(self, v0):
+        g = step_g
+        if self.places:
+            self.press(g(v0).replace(".", ",") if "." in g(v0) else g(v0) + ",0", 1, "button")   # "," is a decimal point (Field)
+        for sign in (1, -1):
+            self.press(g(v0), sign, "key", "number")                  # the browser steps a number field itself, unless stopped
+        r = self.page.evaluate(STEP_JS, [self.i, "read", None, "number"])
+        if r["appearance"] != "textfield":
+            self.out.append(f"a type=number field in '{self.name}' keeps the browser's spin buttons beside the arrows (appearance {r['appearance']}, not textfield)")
+        self.page.evaluate(STEP_JS, [self.i, "set", g(v0), "text"])
+
+    def run(self):
+        """Press every way a Stepper is pressed; 1 when it reached below zero, else 0."""
+        lo, hi, step = self.lo, self.hi, self.step
+        v0 = round(self.base + (math.floor((hi - lo) / step / 2) * step if math.isfinite(lo) and math.isfinite(hi) else step), self.places)
+        half = lambda v: f"{round(v, self.places + 2):g}"
+        self.press_steps(v0, half)
+        self.press_limits(half)
+        below = self.press_below_zero()
+        self.press_other_ways(v0)
+        return below
+
 def stepper_presses(page, lines):
     """Run the Stepper README's lines on the page and press every Stepper's arrows and keys (D56).
     Returns what is wrong, how many Steppers were pressed, and how many reached below zero."""
@@ -1252,94 +1392,13 @@ def stepper_presses(page, lines):
     if setup.get("error"):
         return [f"the Stepper README's lines fail: {setup['error']}"], 1, 0
     out, below = [], 0
-    g = lambda v: f"{v:g}"
     for i, s in enumerate(setup["rows"]):
         name = s["label"] or f"Stepper {i + 1}"
         if not s["step"]:
             continue   # check 33 says so
-        try:
-            step = float(s["step"])
-            lo = float(s["min"]) if s["min"] else -math.inf
-            hi = float(s["max"]) if s["max"] else math.inf
-        except ValueError:
-            out.append(f"'{name}' has a data-step, data-min or data-max that is not a number"); continue
-        if not step > 0:
-            continue   # check 33 says so
-        dec = lambda t: len(t.split(".")[1]) if "." in t else 0
-        places = dec(s["step"])
-        base = lo if math.isfinite(lo) else 0.0
-        def want(v, sign, typed):
-            """What a press from v gives: nothing at its limit; else a step, onto the steps where it keeps
-            to them, as many decimals as the step or the value typed has (no more: 0.1 + 0.2 is 0.3)."""
-            if (sign > 0 and v >= hi) or (sign < 0 and v <= lo):
-                return v
-            q = (v - base) / step
-            nxt = base + ((math.floor(q + 1e-9) + 1) if sign > 0 else (math.ceil(q - 1e-9) - 1)) * step if s["onStep"] else v + sign * step
-            return round(min(hi, max(lo, nxt)), max(places, dec(typed)))
-        def press(text, sign, how, kind: str = "text"):
-            """Type text into the field, then press: '↑'/'↓' or ArrowUp/ArrowDown. Says what went wrong."""
-            if how == "button":
-                r = page.evaluate(STEP_JS, [i, "set+click", text, kind, sign])
-                key = "'↑'" if sign > 0 else "'↓'"
-            else:
-                r = page.evaluate(STEP_JS, [i, "set+focus", text, kind])
-                if not r["focused"]:
-                    out.append(f"the field of '{name}' does not take focus"); return None
-                page.keyboard.press("ArrowUp" if sign > 0 else "ArrowDown")
-                r = page.evaluate(STEP_JS, [i, "read", None, kind])
-                key = "ArrowUp" if sign > 0 else "ArrowDown"
-            frm = float(text.replace(",", "."))
-            exp = want(frm, sign, text.replace(",", "."))
-            try:
-                got = float(r["value"].replace(",", ".")) if r["value"].strip() else math.nan
-            except ValueError:
-                got = math.nan
-            what = f"{key} in '{name}'" + (" as a type=number field" if kind == "number" else "")
-            q = (frm - base) / step
-            if not abs(got - exp) < 1e-9:
-                if exp < 0 <= frm and not got < 0:
-                    out.append(f"{what} from {text} gives {r['value']}; a value below zero, down to {g(lo)}, is reached this way, as the decimal keypad has no minus sign")
-                elif got > hi + 1e-9 or got < lo - 1e-9:
-                    out.append(f"{what} goes past its limit: {text} to {r['value']}, where it stops at {g(hi if sign > 0 else lo)}")
-                elif "," in text:
-                    out.append(f"{what} moves '{text}', a decimal comma, to {r['value']}, not to {g(exp)}")
-                elif s["onStep"] and abs(q - round(q)) > 1e-9:
-                    out.append(f"{what} moves {text} to {r['value']}, not onto its steps, {g(exp)} (data-on-step, counted from {g(base)})")
-                else:
-                    out.append(f"{what} moves {text} to {r['value']}, not to {g(exp)}, a step of {g(step)}")
-                return got
-            moved = abs(exp - frm) > 1e-12
-            if r["inputs"] != (1 if moved else 0):
-                out.append(f"{what} from {text} fires {r['inputs']} input events; " + ("one per change, so the tool updates the part" if moved else "none at a limit, as nothing changed"))
-            for b, at, lim, mark in (("'↓'", got <= lo, "min", r["down"]), ("'↑'", got >= hi, "max", r["up"])):
-                if at and mark != "true":
-                    out.append(f"at its {lim}, {g(got)}, {b} in '{name}' does not say so: aria-disabled is {mark}; a button at a limit says so and keeps its focus")
-                elif not at and mark == "true":
-                    out.append(f"{b} in '{name}' says it is at a limit (aria-disabled) at {g(got)}, between {g(lo)} and {g(hi)}")
-            return got
-        v0 = round(base + (math.floor((hi - lo) / step / 2) * step if math.isfinite(lo) and math.isfinite(hi) else step), places)
-        half = lambda v: f"{round(v, places + 2):g}"
-        for how in ("button", "key"):
-            for sign in (1, -1):
-                press(g(v0), sign, how)                          # a step either way
-        for sign in (1, -1):
-            press(half(v0 + step / 2), sign, "button")           # from between two steps
-        for lim, sign in ((hi, 1), (lo, -1)):
-            if math.isfinite(lim):
-                press(half(lim - sign * step / 2), sign, "button")   # half a step short: stops at the limit
-                press(g(lim), sign, "button")                    # at the limit: nothing moves
-                press(g(lim), sign, "key")
-        if lo < 0:
-            reached = [press("0", -1, how) for how in ("button", "key")]
-            below += all(v is not None and v < 0 for v in reached)
-        if places:
-            press(g(v0).replace(".", ",") if "." in g(v0) else g(v0) + ",0", 1, "button")   # "," is a decimal point (Field)
-        for sign in (1, -1):
-            press(g(v0), sign, "key", "number")                  # the browser steps a number field itself, unless stopped
-        r = page.evaluate(STEP_JS, [i, "read", None, "number"])
-        if r["appearance"] != "textfield":
-            out.append(f"a type=number field in '{name}' keeps the browser's spin buttons beside the arrows (appearance {r['appearance']}, not textfield)")
-        page.evaluate(STEP_JS, [i, "set", g(v0), "text"])
+        limits = step_limits(s, name, out)
+        if limits:
+            below += StepRow(page, i, s, name, out, limits).run()
     return out, len(setup["rows"]), below
 
 # In the page, after a scroll and before a screenshot: two frames, so the scroll has been drawn (SPOT_JS
