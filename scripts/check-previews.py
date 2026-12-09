@@ -1812,6 +1812,87 @@ def record(page, path, grow):
         page.set_viewport_size({"width": w, "height": h})
     page.screenshot(path=path)
 
+def check_files(fail):
+    """Every component folder has its preview and its README."""
+    for d in sorted(p for p in (root / "components").iterdir() if p.is_dir()):
+        for need in ("preview.html", "README.md"):
+            if not (d / need).is_file(): fail(d.name, f"markup: no {need}")
+
+def check_readme_lines(fail):
+    """The READMEs give a tool's script the lines the check runs."""
+    if not VIEW_CLOSE: fail("Workbench", "close: its README gives no lines (a ```js block) for a tool's script that close View… when a view is picked (D42)")
+    if not STEP_LINES: fail("Stepper", "step: its README gives no lines (a ```js block) for a tool's script that move a value by its step (D56)")
+    if not MORE_CLOSE: fail("Header", "close: its README gives no lines (a ```js block) for a tool's script that close More… when an action is picked (D87)")
+    if not HELP_LINES: fail("Help", "help: its README gives no lines (a ```js block) for a tool's script that show and hide a help (D94)")
+
+def preview_classes(every):
+    """Every class the previews use."""
+    return {c for p in every for a in re.findall(r'class="([^"]*)"', p.read_text(encoding="utf-8")) for c in a.split()}
+
+def check_selectors(used, fail):
+    # Read, not rendered, so it holds on any run: every class this script looks for is one a preview
+    # uses. A misspelt selector matches nothing, and a check that looks at nothing passes everything.
+    script = pathlib.Path(__file__).read_text(encoding="utf-8")
+    for cls in sorted(set(re.findall(r"\.(ws-[\w-]*[\w])\b", script)) - used):
+        fail("run", f"the check looks for .{cls}, which no preview uses; a misspelt selector checks nothing")
+
+def named_classes(docs):
+    """Each class the docs name, and the first doc that names it."""
+    named = {}
+    for d in docs:
+        text = d.read_text(encoding="utf-8")   # a class: after a dot, alone in backticks, or in class="…"; not an id
+        for cls in set(re.findall(r"\.(ws-[a-z0-9_-]*[a-z0-9])", text)) | set(re.findall(r"`(ws-[a-z0-9_-]*[a-z0-9])`", text)) \
+                | {c for a in re.findall(r'class="([^"]*)"', text) for c in a.split() if c.startswith("ws-")}:
+            named.setdefault(cls, d.relative_to(root).as_posix())
+    return named
+
+def check_coverage(used, docs, fail, counts):
+    # Coverage, read from the files: every class the stylesheet styles is shown by a preview and named
+    # in a doc, and every class a doc names is one the system has. So a deleted component, a dropped
+    # variant or a README left naming a removed class fails, which no total would show.
+    styled = set(re.findall(r"\.(ws-[\w-]*[\w])\b", re.sub(r"/\*.*?\*/", "", (root / "components/bundle.css").read_text(encoding="utf-8"), flags=re.S)))
+    generated = set(re.findall(r"\.(ws-type-[\w-]+)", (root / "tokens.css").read_text(encoding="utf-8")))
+    named = named_classes(docs)
+    for cls in sorted(styled - used - {"ws-page"}):   # the check's own page puts ws-page on <body>
+        fail("run", f"coverage: bundle.css styles .{cls}, which no preview shows; show it, or remove it")
+    for cls in sorted(styled - set(named)):
+        fail("run", f"coverage: bundle.css styles .{cls}, which no doc names; say where it goes")
+    for cls, doc in sorted(named.items()):
+        if cls not in styled | generated:
+            fail("run", f"coverage: {doc} names .{cls}, which the system does not have")
+    counts["coverage"] = len(styled)
+
+def check_inline_styles(name, src, fail):
+    for style in re.findall(r'\sstyle="([^"]*)"', src):
+        extra = sorted({d.split(":")[0].strip() for d in style.split(";") if d.strip()} - STYLE_OK)
+        if extra: fail(name, f"markup: an inline style sets {', '.join(extra)}; use the stylesheet ({style})")
+
+def check_markup(every, fail, counts):
+    for p in every:
+        name, src = p.parent.name, p.read_text(encoding="utf-8")
+        counts["markup"] += 1
+        if name not in FIXED_SIZE:
+            check_inline_styles(name, src, fail)
+        if name not in STYLE_BLOCK_OK and "<style" in src: fail(name, "markup: a <style> block; use the stylesheet")
+        for m in ELLIPSIS.finditer(src): fail(name, f"markup: '{m.group(0).strip()}' ends in three full stops; an ellipsis is the one character … (D89)")
+
+def check_doc_ellipsis(docs, fail):
+    # And in what the docs tell a tool to write, outside the code blocks of lines for its script (a spread)
+    for d in docs:
+        for m in ELLIPSIS.finditer(re.sub(r"```.*?```", "", d.read_text(encoding="utf-8"), flags=re.S)):
+            fail("run", f"markup: {d.relative_to(root).as_posix()} writes '{m.group(0).strip()}' with three full stops; an ellipsis is the one character … (D89)")
+
+def static_checks(every, fail, counts):
+    """What is read from the files, so it holds on any run: the folders, the README lines, the classes, the markup."""
+    docs = [root / "README.md", root / "DESIGN.md", *sorted((root / "components").glob("*/README.md"))]
+    check_files(fail)
+    check_readme_lines(fail)
+    used = preview_classes(every)
+    check_selectors(used, fail)
+    check_coverage(used, docs, fail, counts)
+    check_markup(every, fail, counts)
+    check_doc_ellipsis(docs, fail)
+
 def main():
     sys.stdout.reconfigure(encoding="utf-8")   # a message may quote a label with an icon or "…" in it
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -1836,52 +1917,7 @@ def main():
     counts = dict(coverage=0, forced=0, fonts=0, text=0, rings=0, hovers=0, selected=0, disabled=0, headers=0, names=0, aligned=0, pins=0, aria=0, dialogs=0, rhythm=0, controls=0, choices=0, sized=0, primary=0, units=0, labels=0, icons=0, versions=0, anchored=0, stages=0, bars=0, variants=0, lines=0, leads=0, live=0, invalid=0, data=0, steps=0, focus=0, markup=0, marks=0, closes=0, picks=0, layouts=0, hidden=0, theme=0, steppers=0, presses=0, below=0, selects=0, chevrons=0, helps=0, iconed=0, alone=0, folds=0, busy=0, sidebar=0)
     def fail(where, msg):
         nonlocal bad; bad += 1; print(f"FAIL {where}: {msg}")
-    for d in sorted(p for p in (root / "components").iterdir() if p.is_dir()):
-        for need in ("preview.html", "README.md"):
-            if not (d / need).is_file(): fail(d.name, f"markup: no {need}")
-    if not VIEW_CLOSE: fail("Workbench", "close: its README gives no lines (a ```js block) for a tool's script that close View… when a view is picked (D42)")
-    if not STEP_LINES: fail("Stepper", "step: its README gives no lines (a ```js block) for a tool's script that move a value by its step (D56)")
-    if not MORE_CLOSE: fail("Header", "close: its README gives no lines (a ```js block) for a tool's script that close More… when an action is picked (D87)")
-    if not HELP_LINES: fail("Help", "help: its README gives no lines (a ```js block) for a tool's script that show and hide a help (D94)")
-    # Read, not rendered, so it holds on any run: every class this script looks for is one a preview
-    # uses. A misspelt selector matches nothing, and a check that looks at nothing passes everything.
-    used = {c for p in every for a in re.findall(r'class="([^"]*)"', p.read_text(encoding="utf-8")) for c in a.split()}
-    script = pathlib.Path(__file__).read_text(encoding="utf-8")
-    for cls in sorted(set(re.findall(r"\.(ws-[\w-]*[\w])\b", script)) - used):
-        fail("run", f"the check looks for .{cls}, which no preview uses; a misspelt selector checks nothing")
-    # Coverage, read from the files: every class the stylesheet styles is shown by a preview and named
-    # in a doc, and every class a doc names is one the system has. So a deleted component, a dropped
-    # variant or a README left naming a removed class fails, which no total would show.
-    styled = set(re.findall(r"\.(ws-[\w-]*[\w])\b", re.sub(r"/\*.*?\*/", "", (root / "components/bundle.css").read_text(encoding="utf-8"), flags=re.S)))
-    generated = set(re.findall(r"\.(ws-type-[\w-]+)", (root / "tokens.css").read_text(encoding="utf-8")))
-    docs = [root / "README.md", root / "DESIGN.md", *sorted((root / "components").glob("*/README.md"))]
-    named = {}
-    for d in docs:
-        text = d.read_text(encoding="utf-8")   # a class: after a dot, alone in backticks, or in class="…"; not an id
-        for cls in set(re.findall(r"\.(ws-[a-z0-9_-]*[a-z0-9])", text)) | set(re.findall(r"`(ws-[a-z0-9_-]*[a-z0-9])`", text)) \
-                | {c for a in re.findall(r'class="([^"]*)"', text) for c in a.split() if c.startswith("ws-")}:
-            named.setdefault(cls, d.relative_to(root).as_posix())
-    for cls in sorted(styled - used - {"ws-page"}):   # the check's own page puts ws-page on <body>
-        fail("run", f"coverage: bundle.css styles .{cls}, which no preview shows; show it, or remove it")
-    for cls in sorted(styled - set(named)):
-        fail("run", f"coverage: bundle.css styles .{cls}, which no doc names; say where it goes")
-    for cls, doc in sorted(named.items()):
-        if cls not in styled | generated:
-            fail("run", f"coverage: {doc} names .{cls}, which the system does not have")
-    counts["coverage"] = len(styled)
-    for p in every:
-        name, src = p.parent.name, p.read_text(encoding="utf-8")
-        counts["markup"] += 1
-        if name not in FIXED_SIZE:
-            for style in re.findall(r'\sstyle="([^"]*)"', src):
-                extra = sorted({d.split(":")[0].strip() for d in style.split(";") if d.strip()} - STYLE_OK)
-                if extra: fail(name, f"markup: an inline style sets {', '.join(extra)}; use the stylesheet ({style})")
-        if name not in STYLE_BLOCK_OK and "<style" in src: fail(name, "markup: a <style> block; use the stylesheet")
-        for m in ELLIPSIS.finditer(src): fail(name, f"markup: '{m.group(0).strip()}' ends in three full stops; an ellipsis is the one character … (D89)")
-    # And in what the docs tell a tool to write, outside the code blocks of lines for its script (a spread)
-    for d in docs:
-        for m in ELLIPSIS.finditer(re.sub(r"```.*?```", "", d.read_text(encoding="utf-8"), flags=re.S)):
-            fail("run", f"markup: {d.relative_to(root).as_posix()} writes '{m.group(0).strip()}' with three full stops; an ellipsis is the one character … (D89)")
+    static_checks(every, fail, counts)
     engine, skipped = args.browser, {}
     if engine != "chromium": skipped.update(ENGINE_GAPS)
     if args.fallbacks and engine != FALLBACK_LABELS:
