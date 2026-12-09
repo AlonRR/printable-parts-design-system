@@ -312,6 +312,12 @@ sub "the theme set after the first paint" 'theme: stored dark: data-theme is uns
   theme-init.js "$SET" "  addEventListener('DOMContentLoaded', () => { $SET });"
 sub "data-key ignored" 'theme: stored dark under the tool.s own key: data-theme is "light"' "$T" \
   theme-init.js "(document.currentScript && document.currentScript.dataset.key) || 'printable-parts-theme'" "'printable-parts-theme'"
+sub "storage changed after theme-init.js read it" 'setup: stored dark: storage reads .x. and the system is light; the case asks for .dark. and light' "$T" \
+  theme-init.js "  const system = " $'  try { localStorage.setItem(key, \'x\'); } catch {}\n  const system = '
+sub "a theme changed again once the page has loaded" 'theme: stored dark: data-theme ends as "blue", not "dark"' "$T" \
+  theme-init.js "$SET" $'  document.documentElement.dataset.theme = chosen === \'light\' || chosen === \'dark\' ? chosen : system;\n  addEventListener(\'DOMContentLoaded\', () => { document.documentElement.dataset.theme = \'blue\'; });'
+sub "a dark page drawn without color-scheme dark" 'theme: stored dark: the page is first drawn with color-scheme normal, not dark' "$T" \
+  tokens.css "color-scheme: dark;" "color-scheme: normal;"
 gone "no theme-init.js" 'theme-init.js: theme: no theme-init.js' "$T" theme-init.js
 # The Stepper (D56): what it is made of and where its buttons sit (check 33), then the README's lines for a
 # tool's script, each way they can go wrong (check 34), the lines run on the preview as a tool runs them
@@ -339,6 +345,13 @@ sub "a press with no input event" 'step: .* fires 0 input events; one per change
   "field.dispatchEvent(new Event('input', { bubbles: true }));" ''
 sub "an input event at a limit" 'step: .* fires 1 input events; none at a limit' "--only Stepper $D" "$R" \
   'if (sign > 0 ? from >= high : from <= low) return;' "if (sign > 0 ? from >= high : from <= low) return void field.dispatchEvent(new Event('input', { bubbles: true }));"
+sub "a Stepper limit that is no number" "step: 'Corner radius \(mm\)' has a data-step, data-min or data-max that is not a number" "--only Stepper $D" "$S" \
+  'data-max="5"' 'data-max="five"'
+sub "a Stepper step of zero" "stepper: the field of 'Corner radius \(mm\)' has no data-step" "--only Stepper $D" "$S" ' data-step="0.5"' ' data-step="0"'
+sub "a Stepper field that cannot take focus" "step: the field of 'Corner radius \(mm\)' does not take focus" "--only Stepper $D" "$S" \
+  'id="st-radius" inputmode="decimal"' 'id="st-radius" disabled inputmode="decimal"'
+sub "a press that leaves no number" "step: '↑' in '.*' moves .* to n/a, not to" "--only Stepper $D" "$R" \
+  'field.value = String(Number(Math.min(high, Math.max(low, next)).toFixed(places)));' "field.value = 'n/a';"
 css "a number field's spin buttons kept" "step: a type=number field in '.*' keeps the browser's spin buttons" "--only Stepper $D" \
   '.ws-stepper > .ws-input[type=number]{appearance:auto}'
 css "Stepper buttons under the touch size" "stepper: '↓' in '.*' is [0-9.]+px wide, under control-h" "--only Stepper $P" '.ws-stepper__btn{min-width:0}'
