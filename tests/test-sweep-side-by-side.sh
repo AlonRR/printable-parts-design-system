@@ -86,5 +86,34 @@ sub "a touch phone without touch" 'setup: touch emulation is off, expected on' "
 sub "an iframe a pixel taller than asked" 'setup: an iframe asked for [0-9]+ x [0-9]+ is [0-9]+ x [0-9]+' "$EDGE" \
   $S 'f.style.height = `${h}px`' 'f.style.height = `${h + 1}px`'
 
+# --json: the file the sweep writes holds the engine, H, the heights and each pointer's bars and least heights
+# (a positive check, then a copy whose file names the engine otherwise, which must fail it)
+json_written() { # json_written <dir>: the sweep on <dir> writes a file with those keys
+  # shellcheck disable=SC2086
+  run "$1" $EDGE --json "$1/sweep.json" && python3 -I -c '
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+p = d["pointers"]["mouse"]
+sys.exit(0 if {"engine", "H", "heights", "pointers"} <= set(d) and d["engine"].startswith("chromium ") and {"bars", "least"} <= set(p) else 1)
+' "$1/sweep.json"
+}
+dir="$tmp/json"
+copy "$dir"
+if json_written "$dir"; then
+  printf '    ok    --json writes the engine, H, the heights and the pointers\n'
+  pass=$((pass + 1))
+else
+  printf '    FAIL  --json does not write the file as it should\n'
+  fail=$((fail + 1))
+fi
+fresh
+replace "$dir/$S" 'json.dumps(dict(engine=version,' 'json.dumps(dict(motor=version,'
+if json_written "$dir"; then
+  printf '    FAIL  control "--json without the engine": the file passed\n'
+else
+  printf '    ok    control "--json without the engine": refused\n'
+  refused=$((refused + 1))
+fi
+
 printf '\n%s checks passed, %s failed; %s of %s controls refused\n' "$pass" "$fail" "$refused" "$controls"
 [ "$fail" -eq 0 ] && [ "$pass" -gt 0 ] && [ "$refused" -eq "$controls" ]

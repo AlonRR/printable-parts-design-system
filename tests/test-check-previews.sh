@@ -499,5 +499,27 @@ sub "the fallback pass keeping the font-metric overrides" 'setup: fallbacks: .*F
 sub "no @supports (position-area) block to take out" 'setup: fallbacks: bundle.css has no @supports \(position-area: …\) block to take out' \
   "--fallbacks --only Button $D" components/bundle.css '@supports (position-area:block-end){' '@supports (anchor-name:--ws-stage-view){'
 
+# The summary lines of a run (check-previews.py's main and its account of itself): a run with no preview
+# says so and stops, and where nothing anchors the View… menu in a plain run it says that too
+if wanted "no preview in any component"; then
+  fresh
+  find "$dir/components" -name preview.html -delete
+  # shellcheck disable=SC2086
+  judge "$dir" "no preview in any component" 'FAIL no components/\*/preview.html found' $P
+fi
+# Only an engine without position-area leaves the View… menu unanchored in a plain run (Chromium has it, and
+# the page asks the engine, not the stylesheet), so the control makes the page ask for an area no engine
+# knows, and adds a mistake for the run to refuse, as the note it prints is the thing looked for
+if wanted "an engine without position-area, in a plain run"; then
+  fresh
+  if ! replace "$dir/scripts/check-previews.py" "CSS.supports('position-area: block-end')" "CSS.supports('position-area: no-such-area')"; then
+    printf '    FAIL  control "an engine without position-area, in a plain run": its text is not in scripts/check-previews.py; the control no longer tests anything\n'
+  else
+    printf '%s\n' '.ws-btn{padding-top:var(--space-2)}' >> "$dir/components/bundle.css"
+    # shellcheck disable=SC2086
+    judge "$dir" "an engine without position-area, in a plain run" 'not checked in chromium: anchored \(no position-area: the View… menu opens mid-screen, the fallback \(D40\); on [0-9]+ screens' --only Workbench $P
+  fi
+fi
+
 printf '\n%s checks passed, %s failed; %s of %s controls refused\n' "$pass" "$fail" "$refused" "$controls"
 [ -z "$ONLY" ] && [ "$fail" -eq 0 ] && [ "$pass" -gt 0 ] && [ "$refused" -eq "$controls" ]
